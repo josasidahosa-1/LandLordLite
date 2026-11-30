@@ -1,0 +1,3456 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>LandlordLite — Small Portfolio Rent & Property Tracker</title>
+    <meta
+      name="description"
+      content="Mobile-first property, rent, lease, and expense tracker for small landlords (1-5 units) with a simulated tenant payment portal."
+    />
+    <meta property="og:title" content="LandlordLite" />
+    <meta
+      property="og:description"
+      content="Mobile-first property, rent, lease, and expense tracker for small landlords (1-5 units) with a simulated tenant payment portal."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+      tailwind.config = {
+        theme: {
+          extend: {
+            fontFamily: {
+              sans: ['"Plus Jakarta Sans"', 'system-ui', '-apple-system', 'sans-serif'],
+              mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+            },
+            colors: {
+              brand: {
+                50: '#f0fdfa',
+                100: '#ccfbf1',
+                200: '#99f6e4',
+                600: '#0d9488',
+                700: '#0f766e',
+                800: '#115e59',
+                900: '#134e4a',
+              },
+            },
+          },
+        },
+      };
+    </script>
+    <style>
+      body {
+        font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+        -webkit-tap-highlight-color: transparent;
+      }
+      .tabular-nums {
+        font-variant-numeric: tabular-nums;
+      }
+      .text-balance {
+        text-wrap: balance;
+      }
+      @keyframes sheetUp {
+        from {
+          opacity: 0;
+          transform: translateY(16px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+      @keyframes toastIn {
+        from {
+          opacity: 0;
+          transform: translate(-50%, 10px);
+        }
+        to {
+          opacity: 1;
+          transform: translate(-50%, 0);
+        }
+      }
+      .animate-sheet {
+        animation: sheetUp 180ms cubic-bezier(0.16, 1, 0.3, 1);
+      }
+      .animate-toast {
+        animation: toastIn 180ms cubic-bezier(0.16, 1, 0.3, 1);
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .animate-sheet,
+        .animate-toast {
+          animation: none;
+        }
+      }
+      @media print {
+        body * {
+          visibility: hidden !important;
+        }
+        #printable-receipt-area,
+        #printable-receipt-area * {
+          visibility: visible !important;
+        }
+        #printable-receipt-area {
+          position: fixed !important;
+          inset: 0 !important;
+          margin: 0 !important;
+          padding: 32px !important;
+          background: #ffffff !important;
+          border: none !important;
+          box-shadow: none !important;
+          width: 100% !important;
+          max-width: none !important;
+        }
+        .no-print {
+          display: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body class="bg-slate-50 text-slate-900 antialiased selection:bg-brand-100 selection:text-brand-900">
+    <div id="app" class="min-h-screen flex flex-col"></div>
+
+    <script>
+      (function () {
+        'use strict';
+
+        const STORAGE_KEY = 'landlordlite_prototype_v1';
+
+        const EXPENSE_CATEGORIES = [
+          'Repairs & Maintenance',
+          'Utilities',
+          'Insurance',
+          'Property Tax',
+          'HOA & Fees',
+          'Supplies',
+          'Other',
+        ];
+
+        function pad2(n) {
+          return String(n).padStart(2, '0');
+        }
+
+        function toISODate(dateObj) {
+          return (
+            dateObj.getFullYear() +
+            '-' +
+            pad2(dateObj.getMonth() + 1) +
+            '-' +
+            pad2(dateObj.getDate())
+          );
+        }
+
+        function addDaysISO(baseDate, days) {
+          const d = new Date(baseDate.getTime());
+          d.setDate(d.getDate() + days);
+          return toISODate(d);
+        }
+
+        function monthOffsetKey(baseDate, offsetMonths) {
+          const d = new Date(baseDate.getFullYear(), baseDate.getMonth() + offsetMonths, 1);
+          return d.getFullYear() + '-' + pad2(d.getMonth() + 1);
+        }
+
+        function monthOffsetDate(baseDate, offsetMonths, day) {
+          const d = new Date(baseDate.getFullYear(), baseDate.getMonth() + offsetMonths, day);
+          return toISODate(d);
+        }
+
+        function createSeedData() {
+          const now = new Date();
+          const curMonthKey = monthOffsetKey(now, 0);
+          const prevMonthKey = monthOffsetKey(now, -1);
+          const twoMonthsKey = monthOffsetKey(now, -2);
+          const curYear = now.getFullYear();
+
+          return {
+            viewMode: 'landlord',
+            activeLandlordTab: 'dashboard',
+            activeTenantTab: 'home',
+            selectedTenantUnitId: 'u_maple_1a',
+            selectedUnitDetailId: null,
+            showArchivedUnits: false,
+            tenantFilter: 'all',
+            expenseFilters: {
+              property: 'all',
+              category: 'all',
+              search: '',
+            },
+            reportFilters: {
+              year: String(curYear),
+              property: 'all',
+            },
+            units: [
+              {
+                id: 'u_maple_1a',
+                propertyName: 'Maple Street Duplex',
+                unitLabel: 'Unit 1A',
+                address: '412 Maple St, Portland, OR 97214',
+                rentAmount: 1850,
+                dueDay: 1,
+                status: 'Due',
+                archived: false,
+                lastReminderAt: null,
+                lease: {
+                  fileName: 'Maple_1A_Lease_MayaLin.pdf',
+                  startDate: addDaysISO(now, -220),
+                  endDate: addDaysISO(now, 145),
+                  rentAmount: 1850,
+                },
+              },
+              {
+                id: 'u_maple_1b',
+                propertyName: 'Maple Street Duplex',
+                unitLabel: 'Unit 1B',
+                address: '412 Maple St, Portland, OR 97214',
+                rentAmount: 1750,
+                dueDay: 1,
+                status: 'Paid',
+                archived: false,
+                lastReminderAt: null,
+                lease: {
+                  fileName: 'Maple_1B_Lease_Brooks.pdf',
+                  startDate: addDaysISO(now, -140),
+                  endDate: addDaysISO(now, 225),
+                  rentAmount: 1750,
+                },
+              },
+              {
+                id: 'u_oakwood_main',
+                propertyName: 'Oakwood Cottage',
+                unitLabel: 'Main House',
+                address: '89 Oakwood Ln, Portland, OR 97219',
+                rentAmount: 2300,
+                dueDay: 1,
+                status: 'Late',
+                archived: false,
+                lastReminderAt: null,
+                lease: {
+                  fileName: 'Oakwood_Lease_Ortiz_2026.pdf',
+                  startDate: addDaysISO(now, -340),
+                  endDate: addDaysISO(now, 25),
+                  rentAmount: 2300,
+                },
+              },
+              {
+                id: 'u_cedar_204',
+                propertyName: 'Cedar Court',
+                unitLabel: 'Apt 204',
+                address: '1150 Cedar Ave #204, Portland, OR 97205',
+                rentAmount: 1550,
+                dueDay: 5,
+                status: 'Paid',
+                archived: false,
+                lastReminderAt: null,
+                lease: {
+                  fileName: 'Cedar_204_Lease_Vance.pdf',
+                  startDate: addDaysISO(now, -95),
+                  endDate: addDaysISO(now, 270),
+                  rentAmount: 1550,
+                },
+              },
+              {
+                id: 'u_cedar_205',
+                propertyName: 'Cedar Court',
+                unitLabel: 'Apt 205',
+                address: '1150 Cedar Ave #205, Portland, OR 97205',
+                rentAmount: 1600,
+                dueDay: 1,
+                status: 'Due',
+                archived: false,
+                lastReminderAt: null,
+                lease: null,
+              },
+            ],
+            tenants: [
+              {
+                id: 't_1',
+                unitId: 'u_maple_1a',
+                name: 'Maya Lin',
+                contact: 'maya.lin@email.com',
+                status: 'active',
+                invitedAt: addDaysISO(now, -225),
+              },
+              {
+                id: 't_2',
+                unitId: 'u_maple_1b',
+                name: 'Devon Brooks',
+                contact: '(503) 555-0148',
+                status: 'active',
+                invitedAt: addDaysISO(now, -145),
+              },
+              {
+                id: 't_3',
+                unitId: 'u_oakwood_main',
+                name: 'Elena & Sam Ortiz',
+                contact: 'ortiz.home@email.com',
+                status: 'active',
+                invitedAt: addDaysISO(now, -345),
+              },
+              {
+                id: 't_4',
+                unitId: 'u_cedar_204',
+                name: 'Marcus Vance',
+                contact: 'mvance@email.com',
+                status: 'active',
+                invitedAt: addDaysISO(now, -100),
+              },
+              {
+                id: 't_5',
+                unitId: 'u_cedar_205',
+                name: 'Priya Nair',
+                contact: 'priya.nair@email.com',
+                status: 'pending',
+                invitedAt: addDaysISO(now, -3),
+              },
+            ],
+            payments: [
+              {
+                id: 'pay_1',
+                unitId: 'u_maple_1b',
+                tenantName: 'Devon Brooks',
+                amount: 1750,
+                date: monthOffsetDate(now, 0, 1),
+                monthKey: curMonthKey,
+                method: 'Visa •••• 4242',
+                receiptNumber: 'LL-' + curYear + '-1042',
+                status: 'succeeded',
+              },
+              {
+                id: 'pay_2',
+                unitId: 'u_cedar_204',
+                tenantName: 'Marcus Vance',
+                amount: 1550,
+                date: monthOffsetDate(now, 0, 4),
+                monthKey: curMonthKey,
+                method: 'Mastercard •••• 8819',
+                receiptNumber: 'LL-' + curYear + '-1043',
+                status: 'succeeded',
+              },
+              {
+                id: 'pay_3',
+                unitId: 'u_maple_1a',
+                tenantName: 'Maya Lin',
+                amount: 1850,
+                date: monthOffsetDate(now, -1, 1),
+                monthKey: prevMonthKey,
+                method: 'Visa •••• 4242',
+                receiptNumber: 'LL-' + curYear + '-0988',
+                status: 'succeeded',
+              },
+              {
+                id: 'pay_4',
+                unitId: 'u_maple_1a',
+                tenantName: 'Maya Lin',
+                amount: 1850,
+                date: monthOffsetDate(now, -2, 1),
+                monthKey: twoMonthsKey,
+                method: 'Visa •••• 4242',
+                receiptNumber: 'LL-' + curYear + '-0914',
+                status: 'succeeded',
+              },
+              {
+                id: 'pay_5',
+                unitId: 'u_oakwood_main',
+                tenantName: 'Elena & Sam Ortiz',
+                amount: 2300,
+                date: monthOffsetDate(now, -1, 2),
+                monthKey: prevMonthKey,
+                method: 'Visa •••• 1004',
+                receiptNumber: 'LL-' + curYear + '-0991',
+                status: 'succeeded',
+              },
+              {
+                id: 'pay_6',
+                unitId: 'u_maple_1b',
+                tenantName: 'Devon Brooks',
+                amount: 1750,
+                date: monthOffsetDate(now, -1, 1),
+                monthKey: prevMonthKey,
+                method: 'Visa •••• 4242',
+                receiptNumber: 'LL-' + curYear + '-0985',
+                status: 'succeeded',
+              },
+              {
+                id: 'pay_7',
+                unitId: 'u_cedar_204',
+                tenantName: 'Marcus Vance',
+                amount: 1550,
+                date: monthOffsetDate(now, -1, 5),
+                monthKey: prevMonthKey,
+                method: 'Mastercard •••• 8819',
+                receiptNumber: 'LL-' + curYear + '-0994',
+                status: 'succeeded',
+              },
+            ],
+            expenses: [
+              {
+                id: 'exp_1',
+                propertyName: 'Maple Street Duplex',
+                category: 'Repairs & Maintenance',
+                amount: 340,
+                date: addDaysISO(now, -12),
+                note: 'Kitchen sink trap replacement in Unit 1A',
+                receiptImageDataUrl: null,
+                receiptFileName: null,
+              },
+              {
+                id: 'exp_2',
+                propertyName: 'Oakwood Cottage',
+                category: 'Insurance',
+                amount: 1280,
+                date: addDaysISO(now, -28),
+                note: 'Annual landlord hazard & liability policy',
+                receiptImageDataUrl: null,
+                receiptFileName: null,
+              },
+              {
+                id: 'exp_3',
+                propertyName: 'Cedar Court',
+                category: 'HOA & Fees',
+                amount: 420,
+                date: addDaysISO(now, -19),
+                note: 'Monthly condo association dues (204 & 205)',
+                receiptImageDataUrl: null,
+                receiptFileName: null,
+              },
+              {
+                id: 'exp_4',
+                propertyName: 'Maple Street Duplex',
+                category: 'Utilities',
+                amount: 195,
+                date: addDaysISO(now, -6),
+                note: 'Shared water & sewer quarterly bill',
+                receiptImageDataUrl: null,
+                receiptFileName: null,
+              },
+            ],
+          };
+        }
+
+        function loadState() {
+          try {
+            const raw = localStorage.getItem(STORAGE_KEY);
+            if (!raw) {
+              const seeded = createSeedData();
+              localStorage.setItem(STORAGE_KEY, JSON.stringify(seeded));
+              return seeded;
+            }
+            const parsed = JSON.parse(raw);
+            if (!parsed || !Array.isArray(parsed.units)) {
+              return createSeedData();
+            }
+            return parsed;
+          } catch (e) {
+            return createSeedData();
+          }
+        }
+
+        let state = loadState();
+        let activeModal = null; // { type, payload }
+        let toastTimer = null;
+        let toastState = null;
+
+        function saveState() {
+          try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+          } catch (err) {
+            showToast('Storage quota reached. Try removing large receipt images.', 'error');
+          }
+        }
+
+        function esc(value) {
+          if (value === null || value === undefined) return '';
+          return String(value)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+        }
+
+        function fmtCurrency(num) {
+          const val = Number(num) || 0;
+          return val.toLocaleString('en-US', {
+            style: 'currency',
+            currency: 'USD',
+            minimumFractionDigits: val % 1 === 0 ? 0 : 2,
+            maximumFractionDigits: 2,
+          });
+        }
+
+        function fmtCurrencyExact(num) {
+          const val = Number(num) || 0;
+          return val.toLocaleString('en-US', {
+            style: 'currency',
+            currency: 'USD',
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          });
+        }
+
+        function fmtDate(isoStr) {
+          if (!isoStr) return '—';
+          const parts = isoStr.split('-');
+          if (parts.length !== 3) return isoStr;
+          const d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+          if (isNaN(d.getTime())) return isoStr;
+          return d.toLocaleDateString('en-US', {
+            month: 'short',
+            day: 'numeric',
+            year: 'numeric',
+          });
+        }
+
+        function fmtMonthYear(dateObj) {
+          return dateObj.toLocaleDateString('en-US', {
+            month: 'long',
+            year: 'numeric',
+          });
+        }
+
+        function ordinalDay(day) {
+          const d = Number(day);
+          if (d >= 11 && d <= 13) return d + 'th';
+          switch (d % 10) {
+            case 1:
+              return d + 'st';
+            case 2:
+              return d + 'nd';
+            case 3:
+              return d + 'rd';
+            default:
+              return d + 'th';
+          }
+        }
+
+        function getDaysRemaining(endDateISO) {
+          if (!endDateISO) return null;
+          const parts = endDateISO.split('-');
+          if (parts.length !== 3) return null;
+          const end = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+          const now = new Date();
+          const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+          return Math.round((end.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+        }
+
+        function getNextDueDateISO(dueDay) {
+          const now = new Date();
+          const d = Math.min(Math.max(Number(dueDay) || 1, 1), 28);
+          return now.getFullYear() + '-' + pad2(now.getMonth() + 1) + '-' + pad2(d);
+        }
+
+        function getLeaseProgress(startISO, endISO) {
+          if (!startISO || !endISO) return 0;
+          const s = new Date(startISO).getTime();
+          const e = new Date(endISO).getTime();
+          const n = Date.now();
+          if (e <= s) return 100;
+          return Math.min(100, Math.max(0, Math.round(((n - s) / (e - s)) * 100)));
+        }
+
+        function getUnitTenant(unitId) {
+          return (
+            state.tenants.find((t) => t.unitId === unitId && t.status === 'active') ||
+            state.tenants.find((t) => t.unitId === unitId && t.status === 'pending') ||
+            null
+          );
+        }
+
+        function getUniquePropertyNames() {
+          const set = new Set();
+          state.units.forEach((u) => {
+            if (u.propertyName) set.add(u.propertyName);
+          });
+          state.expenses.forEach((e) => {
+            if (e.propertyName) set.add(e.propertyName);
+          });
+          return Array.from(set).sort();
+        }
+
+        function uid(prefix) {
+          return prefix + '_' + Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4);
+        }
+
+        function showToast(message, type) {
+          toastState = { message, type: type || 'success' };
+          renderToastOnly();
+          if (toastTimer) clearTimeout(toastTimer);
+          toastTimer = setTimeout(function () {
+            toastState = null;
+            renderToastOnly();
+          }, 3600);
+        }
+
+        function renderToastOnly() {
+          const container = document.getElementById('toast-container');
+          if (!container) return;
+          if (!toastState) {
+            container.innerHTML = '';
+            return;
+          }
+          const isErr = toastState.type === 'error';
+          const bg = isErr
+            ? 'bg-red-700 text-white border-red-800'
+            : 'bg-slate-900 text-white border-slate-800';
+          const icon = isErr
+            ? '<svg class="w-4 h-4 shrink-0 text-red-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>'
+            : '<svg class="w-4 h-4 shrink-0 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"/></svg>';
+
+          container.innerHTML =
+            '<div role="status" aria-live="polite" class="animate-toast fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2.5 px-4 py-2.5 rounded-xl border shadow-lg text-sm font-medium max-w-[92vw] ' +
+            bg +
+            '">' +
+            icon +
+            '<span class="truncate">' +
+            esc(toastState.message) +
+            '</span></div>';
+        }
+
+        function statusBadgeHTML(status) {
+          if (status === 'Paid') {
+            return (
+              '<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap shrink-0">' +
+              '<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><polyline points="20 6 9 17 4 12"/></svg>' +
+              'Paid</span>'
+            );
+          }
+          if (status === 'Late') {
+            return (
+              '<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold bg-red-50 text-red-700 border border-red-200 whitespace-nowrap shrink-0">' +
+              '<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>' +
+              'Late</span>'
+            );
+          }
+          return (
+            '<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap shrink-0">' +
+            '<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>' +
+            'Due</span>'
+          );
+        }
+
+        // Icons
+        const ICONS = {
+          dashboard:
+            '<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></svg>',
+          properties:
+            '<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V7l8-4v18"/><path d="M19 21V11l-6-4"/><path d="M9 9v.01"/><path d="M9 12v.01"/><path d="M9 15v.01"/><path d="M9 18v.01"/></svg>',
+          tenants:
+            '<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
+          expenses:
+            '<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><path d="M12 17.5v-11"/></svg>',
+          reports:
+            '<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" x2="18" y1="20" y2="10"/><line x1="12" x2="12" y1="20" y2="4"/><line x1="6" x2="6" y1="20" y2="14"/></svg>',
+          home:
+            '<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>',
+          payments:
+            '<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/></svg>',
+          lease:
+            '<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="16" x2="8" y1="13" y2="13"/><line x1="16" x2="8" y1="17" y2="17"/></svg>',
+        };
+
+        // ----------------- HEADER & NAV -----------------
+
+        function renderHeader() {
+          const isLandlord = state.viewMode === 'landlord';
+          return (
+            '<header class="sticky top-0 z-30 h-12 sm:h-14 bg-white/90 backdrop-blur-md border-b border-slate-200 px-3 sm:px-6 flex items-center justify-between gap-2 no-print">' +
+            '  <div class="flex items-center gap-2 shrink-0">' +
+            '    <div class="w-7 h-7 rounded-lg bg-brand-700 text-white flex items-center justify-center shrink-0">' +
+            '      <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>' +
+            '    </div>' +
+            '    <span class="text-base sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap">LandlordLite</span>' +
+            '  </div>' +
+            '  <div class="flex items-center gap-2 shrink-0">' +
+            '    <div class="inline-flex items-center p-0.5 bg-slate-100 rounded-lg border border-slate-200" role="group" aria-label="Switch portal view">' +
+            '      <button type="button" data-action="set-view-mode" data-mode="landlord" class="px-2.5 sm:px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ' +
+            (isLandlord
+              ? 'bg-white text-slate-900 shadow-sm'
+              : 'text-slate-600 hover:text-slate-900') +
+            '">Landlord view</button>' +
+            '      <button type="button" data-action="set-view-mode" data-mode="tenant" class="px-2.5 sm:px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ' +
+            (!isLandlord
+              ? 'bg-white text-slate-900 shadow-sm'
+              : 'text-slate-600 hover:text-slate-900') +
+            '">Tenant view</button>' +
+            '    </div>' +
+            '    <button type="button" data-action="open-reset-confirm" title="Reset demo data" class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors whitespace-nowrap shrink-0">' +
+            '      Reset demo data' +
+            '    </button>' +
+            '    <button type="button" data-action="open-reset-confirm" title="Reset demo data" aria-label="Reset demo data" class="sm:hidden inline-flex items-center justify-center min-w-[36px] min-h-[36px] text-slate-500 hover:text-slate-900 rounded-lg">' +
+            '      <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>' +
+            '    </button>' +
+            '  </div>' +
+            '</header>'
+          );
+        }
+
+        function getNavItems() {
+          if (state.viewMode === 'landlord') {
+            return [
+              { id: 'dashboard', label: 'Dashboard', icon: ICONS.dashboard },
+              { id: 'properties', label: 'Properties', icon: ICONS.properties },
+              { id: 'tenants', label: 'Tenants', icon: ICONS.tenants },
+              { id: 'expenses', label: 'Expenses', icon: ICONS.expenses },
+              { id: 'reports', label: 'Reports', icon: ICONS.reports },
+            ];
+          }
+          return [
+            { id: 'home', label: 'Home', icon: ICONS.home },
+            { id: 'payments', label: 'Payments', icon: ICONS.payments },
+            { id: 'lease', label: 'Lease', icon: ICONS.lease },
+          ];
+        }
+
+        function renderSidebar() {
+          const items = getNavItems();
+          const activeId =
+            state.viewMode === 'landlord' ? state.activeLandlordTab : state.activeTenantTab;
+
+          return (
+            '<aside class="hidden md:flex md:flex-col md:w-60 shrink-0 bg-white border-r border-slate-200 py-5 px-3 justify-between no-print">' +
+            '  <div>' +
+            '    <p class="px-3 mb-2 text-xs font-medium text-slate-400">' +
+            (state.viewMode === 'landlord' ? 'Portfolio workspace' : 'Resident portal') +
+            '</p>' +
+            '    <nav class="space-y-1" aria-label="Primary navigation">' +
+            items
+              .map(function (item) {
+                const active = item.id === activeId;
+                return (
+                  '<button type="button" data-action="set-tab" data-tab="' +
+                  item.id +
+                  '" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ' +
+                  (active
+                    ? 'bg-brand-50 text-brand-800'
+                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900') +
+                  '">' +
+                  '<span class="' +
+                  (active ? 'text-brand-700' : 'text-slate-400') +
+                  '">' +
+                  item.icon +
+                  '</span>' +
+                  '<span>' +
+                  item.label +
+                  '</span>' +
+                  '</button>'
+                );
+              })
+              .join('') +
+            '    </nav>' +
+            '  </div>' +
+            '  <div class="px-3 pt-4 border-t border-slate-100">' +
+            '    <p class="text-xs text-slate-500">All changes auto-saved to browser storage.</p>' +
+            '    <button type="button" data-action="open-reset-confirm" class="mt-2 text-xs font-medium text-slate-600 hover:text-slate-900 underline underline-offset-2">Reset demo data</button>' +
+            '  </div>' +
+            '</aside>'
+          );
+        }
+
+        function renderBottomNav() {
+          const items = getNavItems();
+          const activeId =
+            state.viewMode === 'landlord' ? state.activeLandlordTab : state.activeTenantTab;
+          const colsClass = items.length === 5 ? 'grid-cols-5' : 'grid-cols-3';
+
+          return (
+            '<nav aria-label="Mobile bottom navigation" class="md:hidden fixed bottom-0 left-0 right-0 z-30 h-14 bg-white/95 backdrop-blur-md border-t border-slate-200 grid ' +
+            colsClass +
+            ' items-center px-1 no-print">' +
+            items
+              .map(function (item) {
+                const active = item.id === activeId;
+                return (
+                  '<button type="button" data-action="set-tab" data-tab="' +
+                  item.id +
+                  '" class="flex flex-col items-center justify-center min-h-[44px] py-1 rounded-lg transition-colors ' +
+                  (active ? 'text-brand-700' : 'text-slate-500 hover:text-slate-800') +
+                  '">' +
+                  item.icon +
+                  '<span class="text-[11px] font-medium leading-none mt-1 whitespace-nowrap">' +
+                  item.label +
+                  '</span>' +
+                  '</button>'
+                );
+              })
+              .join('') +
+            '</nav>'
+          );
+        }
+
+        // ----------------- LANDLORD VIEWS -----------------
+
+        function renderLandlordDashboard() {
+          const activeUnits = state.units.filter((u) => !u.archived);
+          const now = new Date();
+          const monthLabel = fmtMonthYear(now);
+          const curMonthKey = monthOffsetKey(now, 0);
+
+          const paidUnits = activeUnits.filter((u) => u.status === 'Paid');
+          const lateUnits = activeUnits.filter((u) => u.status === 'Late');
+          const dueUnits = activeUnits.filter((u) => u.status === 'Due');
+
+          // Total collected this month from succeeded payments in curMonthKey, or paid units fallback
+          const monthPayments = state.payments.filter(
+            (p) => p.status === 'succeeded' && p.monthKey === curMonthKey
+          );
+          let collectedThisMonth = monthPayments.reduce((sum, p) => sum + Number(p.amount || 0), 0);
+          // Ensure any unit marked Paid directly has its rent accounted for if no payment logged this month
+          paidUnits.forEach(function (u) {
+            const hasPayment = monthPayments.some((p) => p.unitId === u.id);
+            if (!hasPayment) collectedThisMonth += Number(u.rentAmount || 0);
+          });
+
+          const totalExpected = activeUnits.reduce((sum, u) => sum + Number(u.rentAmount || 0), 0);
+
+          return (
+            '<div class="space-y-6">' +
+            '  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">' +
+            '    <div>' +
+            '      <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 text-balance">' +
+            esc(monthLabel) +
+            ' Overview</h1>' +
+            '      <p class="text-sm text-slate-500 mt-0.5">' +
+            activeUnits.length +
+            ' active ' +
+            (activeUnits.length === 1 ? 'unit' : 'units') +
+            ' · ' +
+            dueUnits.length +
+            ' awaiting payment</p>' +
+            '    </div>' +
+            '    <div class="flex items-center gap-2">' +
+            '      <button type="button" data-action="open-unit-modal" class="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] bg-brand-700 hover:bg-brand-800 text-white text-sm font-semibold rounded-xl transition-colors whitespace-nowrap shrink-0">' +
+            '        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>' +
+            '        Add unit' +
+            '      </button>' +
+            '    </div>' +
+            '  </div>' +
+            '  <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">' +
+            '    <div class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">' +
+            '      <p class="text-xs font-medium text-slate-500">Collected this month</p>' +
+            '      <p class="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 tabular-nums">' +
+            fmtCurrency(collectedThisMonth) +
+            '</p>' +
+            '      <p class="mt-1 text-xs text-slate-500 tabular-nums">of ' +
+            fmtCurrency(totalExpected) +
+            ' scheduled rent</p>' +
+            '    </div>' +
+            '    <div class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">' +
+            '      <p class="text-xs font-medium text-slate-500">Units paid</p>' +
+            '      <p class="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-emerald-700 tabular-nums">' +
+            paidUnits.length +
+            '</p>' +
+            '      <p class="mt-1 text-xs text-slate-500 tabular-nums">out of ' +
+            activeUnits.length +
+            ' active ' +
+            (activeUnits.length === 1 ? 'unit' : 'units') +
+            '</p>' +
+            '    </div>' +
+            '    <div class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">' +
+            '      <p class="text-xs font-medium text-slate-500">Units late</p>' +
+            '      <p class="mt-2 text-2xl sm:text-3xl font-bold tracking-tight tabular-nums ' +
+            (lateUnits.length > 0 ? 'text-red-600' : 'text-slate-900') +
+            '">' +
+            lateUnits.length +
+            '</p>' +
+            '      <p class="mt-1 text-xs text-slate-500">' +
+            (lateUnits.length > 0 ? 'Requires rent reminder' : 'No overdue balances') +
+            '</p>' +
+            '    </div>' +
+            '  </div>' +
+            '  <section class="bg-white border border-slate-200 rounded-2xl overflow-hidden">' +
+            '    <div class="px-4 sm:px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3">' +
+            '      <h2 class="text-base font-semibold text-slate-900">Units & Rent Status</h2>' +
+            '      <span class="text-xs text-slate-500 tabular-nums">' +
+            activeUnits.length +
+            ' active</span>' +
+            '    </div>' +
+            (activeUnits.length === 0
+              ? renderEmptyState(
+                  'No active units yet',
+                  'Add your first rental property and unit to start tracking rent status, leases, and reminders.',
+                  'Add your first unit',
+                  'open-unit-modal'
+                )
+              : '<div class="divide-y divide-slate-100">' +
+                activeUnits
+                  .map(function (u) {
+                    const tenant = getUnitTenant(u.id);
+                    const tenantLine = tenant
+                      ? esc(tenant.name) +
+                        (tenant.status === 'pending' ? ' (Invite pending)' : '')
+                      : 'Vacant · No tenant assigned';
+                    const reminderInfo = u.lastReminderAt
+                      ? '<span class="text-xs text-slate-400">Reminded ' +
+                        esc(u.lastReminderAt) +
+                        '</span>'
+                      : '';
+
+                    return (
+                      '<div class="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 hover:bg-slate-50/70 transition-colors">' +
+                      '  <div class="min-w-0 flex-1">' +
+                      '    <div class="flex items-center gap-2.5 flex-wrap">' +
+                      '      <button type="button" data-action="open-unit-detail" data-id="' +
+                      esc(u.id) +
+                      '" class="text-sm sm:text-base font-semibold text-slate-900 hover:text-brand-700 text-left truncate">' +
+                      esc(u.propertyName) +
+                      ' · ' +
+                      esc(u.unitLabel) +
+                      '</button>' +
+                      statusBadgeHTML(u.status) +
+                      '    </div>' +
+                      '    <p class="text-xs sm:text-sm text-slate-500 mt-1 truncate">' +
+                      tenantLine +
+                      ' · Due ' +
+                      ordinalDay(u.dueDay) +
+                      ' · <span class="font-medium text-slate-700 tabular-nums">' +
+                      fmtCurrency(u.rentAmount) +
+                      '/mo</span></p>' +
+                      (reminderInfo ? '<div class="mt-1">' + reminderInfo + '</div>' : '') +
+                      '  </div>' +
+                      '  <div class="flex items-center gap-2 shrink-0">' +
+                      (u.status === 'Late'
+                        ? '<button type="button" data-action="send-reminder" data-id="' +
+                          esc(u.id) +
+                          '" class="inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg transition-colors whitespace-nowrap">' +
+                          '<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>' +
+                          'Send reminder</button>'
+                        : '') +
+                      '    <button type="button" data-action="open-unit-detail" data-id="' +
+                      esc(u.id) +
+                      '" class="inline-flex items-center justify-center gap-1 px-3 py-2 min-h-[40px] text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors whitespace-nowrap">' +
+                      'Details' +
+                      '<svg class="w-3.5 h-3.5 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>' +
+                      '</button>' +
+                      '  </div>' +
+                      '</div>'
+                    );
+                  })
+                  .join('') +
+                '</div>') +
+            '  </section>' +
+            '</div>'
+          );
+        }
+
+        function renderUnitDetailView(unit) {
+          const tenant = getUnitTenant(unit.id);
+          const lease = unit.lease;
+          const daysLeft = lease ? getDaysRemaining(lease.endDate) : null;
+          const unitPayments = state.payments
+            .filter((p) => p.unitId === unit.id && p.status === 'succeeded')
+            .sort((a, b) => (a.date < b.date ? 1 : -1));
+
+          let daysLabel = '';
+          let daysTone = 'text-slate-700';
+          if (daysLeft !== null) {
+            if (daysLeft < 0) {
+              daysLabel = 'Expired ' + Math.abs(daysLeft) + ' days ago';
+              daysTone = 'text-red-600 font-semibold';
+            } else if (daysLeft <= 30) {
+              daysLabel = daysLeft + ' days remaining · Expiring soon';
+              daysTone = 'text-amber-700 font-semibold';
+            } else {
+              daysLabel = daysLeft + ' days remaining';
+              daysTone = 'text-emerald-700 font-semibold';
+            }
+          }
+
+          return (
+            '<div class="space-y-6">' +
+            '  <div class="flex flex-wrap items-center justify-between gap-3">' +
+            '    <button type="button" data-action="close-unit-detail" class="inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-xl transition-colors">' +
+            '      <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>' +
+            '      Back to units' +
+            '    </button>' +
+            '    <div class="flex items-center gap-2">' +
+            (unit.status === 'Late'
+              ? '<button type="button" data-action="send-reminder" data-id="' +
+                esc(unit.id) +
+                '" class="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-xl transition-colors whitespace-nowrap">Send reminder</button>'
+              : '') +
+            '      <button type="button" data-action="open-unit-modal" data-id="' +
+            esc(unit.id) +
+            '" class="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-xl transition-colors whitespace-nowrap">Edit unit</button>' +
+            '      <button type="button" data-action="toggle-archive-unit" data-id="' +
+            esc(unit.id) +
+            '" class="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] text-xs font-semibold text-slate-600 bg-white hover:bg-slate-50 border border-slate-200 rounded-xl transition-colors whitespace-nowrap">' +
+            (unit.archived ? 'Restore unit' : 'Archive') +
+            '</button>' +
+            '    </div>' +
+            '  </div>' +
+            '  <div class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6">' +
+            '    <div class="flex flex-wrap items-start justify-between gap-3">' +
+            '      <div>' +
+            '        <div class="flex items-center gap-2.5 flex-wrap">' +
+            '          <h1 class="text-xl sm:text-2xl font-bold text-slate-900">' +
+            esc(unit.propertyName) +
+            ' · ' +
+            esc(unit.unitLabel) +
+            '</h1>' +
+            statusBadgeHTML(unit.status) +
+            (unit.archived
+              ? '<span class="text-xs font-medium text-slate-500">Archived</span>'
+              : '') +
+            '        </div>' +
+            '        <p class="text-sm text-slate-500 mt-1">' +
+            esc(unit.address) +
+            '</p>' +
+            '      </div>' +
+            '      <div class="text-left sm:text-right">' +
+            '        <p class="text-xs text-slate-500">Monthly rent</p>' +
+            '        <p class="text-2xl font-bold text-slate-900 tabular-nums">' +
+            fmtCurrency(unit.rentAmount) +
+            '</p>' +
+            '        <p class="text-xs text-slate-500">Due on the ' +
+            ordinalDay(unit.dueDay) +
+            '</p>' +
+            '      </div>' +
+            '    </div>' +
+            '    <div class="mt-5 pt-5 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">' +
+            '      <div>' +
+            '        <p class="text-xs font-medium text-slate-500">Assigned resident</p>' +
+            '        <p class="text-sm font-semibold text-slate-900 mt-0.5">' +
+            (tenant
+              ? esc(tenant.name) +
+                ' · <span class="font-normal text-slate-500">' +
+                esc(tenant.contact) +
+                '</span>' +
+                (tenant.status === 'pending'
+                  ? ' <span class="text-amber-700 font-medium">(Pending invite)</span>'
+                  : '')
+              : 'No tenant assigned') +
+            '</p>' +
+            '      </div>' +
+            '      <div class="flex items-center gap-2">' +
+            (unit.status !== 'Paid'
+              ? '<button type="button" data-action="mark-unit-paid" data-id="' +
+                esc(unit.id) +
+                '" class="px-3 py-2 min-h-[40px] text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors whitespace-nowrap">Mark Paid</button>'
+              : '<button type="button" data-action="mark-unit-due" data-id="' +
+                esc(unit.id) +
+                '" class="px-3 py-2 min-h-[40px] text-xs font-medium text-slate-600 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors whitespace-nowrap">Reset to Due</button>') +
+            '      </div>' +
+            '    </div>' +
+            '  </div>' +
+            '  <div class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6">' +
+            '    <div class="flex items-center justify-between gap-3 mb-4">' +
+            '      <div>' +
+            '        <h2 class="text-base font-semibold text-slate-900">Lease & Key Dates</h2>' +
+            '        <p class="text-xs text-slate-500 mt-0.5">Document attachment, term dates, and days remaining</p>' +
+            '      </div>' +
+            '      <button type="button" data-action="open-lease-modal" data-id="' +
+            esc(unit.id) +
+            '" class="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] text-xs font-semibold text-white bg-brand-700 hover:bg-brand-800 rounded-lg transition-colors whitespace-nowrap">' +
+            (lease ? 'Edit lease' : 'Attach lease') +
+            '</button>' +
+            '    </div>' +
+            (lease
+              ? '<div class="space-y-4">' +
+                '  <div class="flex flex-wrap items-center justify-between gap-3 p-3.5 bg-slate-50 border border-slate-200 rounded-xl">' +
+                '    <div class="flex items-center gap-2.5 min-w-0">' +
+                '      <span class="text-brand-700 shrink-0">' +
+                ICONS.lease +
+                '</span>' +
+                '      <div class="min-w-0">' +
+                '        <p class="text-sm font-semibold text-slate-900 truncate">' +
+                esc(lease.fileName) +
+                '</p>' +
+                '        <p class="text-xs text-slate-500 tabular-nums">Lease rent: ' +
+                fmtCurrency(lease.rentAmount) +
+                '/month</p>' +
+                '      </div>' +
+                '    </div>' +
+                '    <span class="text-xs tabular-nums ' +
+                daysTone +
+                '">' +
+                esc(daysLabel) +
+                '</span>' +
+                '  </div>' +
+                '  <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">' +
+                '    <div class="p-3.5 border border-slate-200 rounded-xl">' +
+                '      <p class="text-xs text-slate-500">Lease start date</p>' +
+                '      <p class="text-sm font-semibold text-slate-900 mt-1 tabular-nums">' +
+                fmtDate(lease.startDate) +
+                '</p>' +
+                '    </div>' +
+                '    <div class="p-3.5 border border-slate-200 rounded-xl">' +
+                '      <p class="text-xs text-slate-500">Lease end date</p>' +
+                '      <p class="text-sm font-semibold text-slate-900 mt-1 tabular-nums">' +
+                fmtDate(lease.endDate) +
+                '</p>' +
+                '    </div>' +
+                '    <div class="p-3.5 border border-slate-200 rounded-xl">' +
+                '      <p class="text-xs text-slate-500">Next rent due date</p>' +
+                '      <p class="text-sm font-semibold text-slate-900 mt-1 tabular-nums">' +
+                fmtDate(getNextDueDateISO(unit.dueDay)) +
+                '</p>' +
+                '    </div>' +
+                '  </div>' +
+                '</div>'
+              : '<div class="py-6 text-center border border-dashed border-slate-200 rounded-xl">' +
+                '  <p class="text-sm font-medium text-slate-700">No lease attached to this unit</p>' +
+                '  <p class="text-xs text-slate-500 mt-1">Attach a lease file name, start date, end date, and rent amount to track days remaining.</p>' +
+                '  <button type="button" data-action="open-lease-modal" data-id="' +
+                esc(unit.id) +
+                '" class="mt-3 px-4 py-2 min-h-[40px] text-xs font-semibold text-brand-700 bg-brand-50 hover:bg-brand-100 rounded-lg transition-colors">Attach lease details</button>' +
+                '</div>') +
+            '  </div>' +
+            '  <div class="bg-white border border-slate-200 rounded-2xl overflow-hidden">' +
+            '    <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">' +
+            '      <h2 class="text-base font-semibold text-slate-900">Recent Unit Payments</h2>' +
+            '      <span class="text-xs text-slate-500 tabular-nums">' +
+            unitPayments.length +
+            ' recorded</span>' +
+            '    </div>' +
+            (unitPayments.length === 0
+              ? '<div class="p-6 text-center text-sm text-slate-500">No payments recorded for this unit yet.</div>'
+              : '<div class="divide-y divide-slate-100">' +
+                unitPayments
+                  .slice(0, 5)
+                  .map(function (p) {
+                    return (
+                      '<div class="px-5 py-3 flex items-center justify-between gap-3 text-sm">' +
+                      '  <div>' +
+                      '    <p class="font-medium text-slate-900">' +
+                      esc(p.tenantName) +
+                      '</p>' +
+                      '    <p class="text-xs text-slate-500 tabular-nums">' +
+                      fmtDate(p.date) +
+                      ' · ' +
+                      esc(p.method) +
+                      '</p>' +
+                      '  </div>' +
+                      '  <span class="font-semibold text-slate-900 tabular-nums">' +
+                      fmtCurrencyExact(p.amount) +
+                      '</span>' +
+                      '</div>'
+                    );
+                  })
+                  .join('') +
+                '</div>') +
+            '  </div>' +
+            '</div>'
+          );
+        }
+
+        function renderLandlordProperties() {
+          if (state.selectedUnitDetailId) {
+            const unit = state.units.find((u) => u.id === state.selectedUnitDetailId);
+            if (unit) return renderUnitDetailView(unit);
+            state.selectedUnitDetailId = null;
+          }
+
+          const archivedCount = state.units.filter((u) => u.archived).length;
+          const visibleUnits = state.units.filter((u) =>
+            state.showArchivedUnits ? true : !u.archived
+          );
+
+          return (
+            '<div class="space-y-6">' +
+            '  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">' +
+            '    <div>' +
+            '      <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">Properties & Units</h1>' +
+            '      <p class="text-sm text-slate-500 mt-0.5">Manage up to 5 rental units, rent amounts, due days, and leases</p>' +
+            '    </div>' +
+            '    <div class="flex items-center gap-2">' +
+            (archivedCount > 0
+              ? '<button type="button" data-action="toggle-show-archived" class="px-3 py-2.5 min-h-[44px] text-xs font-medium rounded-xl border transition-colors whitespace-nowrap ' +
+                (state.showArchivedUnits
+                  ? 'bg-slate-900 text-white border-slate-900'
+                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50') +
+                '">' +
+                (state.showArchivedUnits ? 'Hide archived' : 'Archived (' + archivedCount + ')') +
+                '</button>'
+              : '') +
+            '      <button type="button" data-action="open-unit-modal" class="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] bg-brand-700 hover:bg-brand-800 text-white text-sm font-semibold rounded-xl transition-colors whitespace-nowrap shrink-0">' +
+            '        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>' +
+            '        Add unit' +
+            '      </button>' +
+            '    </div>' +
+            '  </div>' +
+            (visibleUnits.length === 0
+              ? '<div class="bg-white border border-slate-200 rounded-2xl">' +
+                renderEmptyState(
+                  'No properties or units',
+                  'Add a property and unit with address, monthly rent, and due day.',
+                  'Add property / unit',
+                  'open-unit-modal'
+                ) +
+                '</div>'
+              : '<div class="grid grid-cols-1 lg:grid-cols-2 gap-4">' +
+                visibleUnits
+                  .map(function (u) {
+                    const tenant = getUnitTenant(u.id);
+                    const daysLeft = u.lease ? getDaysRemaining(u.lease.endDate) : null;
+                    let leaseSummary = 'No lease attached';
+                    if (u.lease && daysLeft !== null) {
+                      leaseSummary =
+                        fmtDate(u.lease.startDate) +
+                        ' – ' +
+                        fmtDate(u.lease.endDate) +
+                        ' (' +
+                        (daysLeft < 0
+                          ? 'Expired'
+                          : daysLeft + ' days left') +
+                        ')';
+                    }
+
+                    return (
+                      '<div class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-4 ' +
+                      (u.archived ? 'opacity-70' : '') +
+                      '">' +
+                      '  <div>' +
+                      '    <div class="flex items-start justify-between gap-3">' +
+                      '      <div class="min-w-0">' +
+                      '        <h2 class="text-base font-semibold text-slate-900 truncate">' +
+                      esc(u.propertyName) +
+                      ' · ' +
+                      esc(u.unitLabel) +
+                      '</h2>' +
+                      '        <p class="text-xs text-slate-500 mt-0.5 truncate">' +
+                      esc(u.address) +
+                      '</p>' +
+                      '      </div>' +
+                      (u.archived
+                        ? '<span class="text-xs font-medium text-slate-500 shrink-0">Archived</span>'
+                        : statusBadgeHTML(u.status)) +
+                      '    </div>' +
+                      '    <div class="mt-4 grid grid-cols-2 gap-3 text-xs">' +
+                      '      <div class="p-2.5 bg-slate-50 rounded-lg">' +
+                      '        <span class="text-slate-500 block">Rent & due day</span>' +
+                      '        <span class="font-semibold text-slate-900 mt-0.5 block tabular-nums">' +
+                      fmtCurrency(u.rentAmount) +
+                      '/mo · ' +
+                      ordinalDay(u.dueDay) +
+                      '</span>' +
+                      '      </div>' +
+                      '      <div class="p-2.5 bg-slate-50 rounded-lg">' +
+                      '        <span class="text-slate-500 block">Resident</span>' +
+                      '        <span class="font-semibold text-slate-900 mt-0.5 block truncate">' +
+                      (tenant ? esc(tenant.name) : 'Vacant') +
+                      '</span>' +
+                      '      </div>' +
+                      '    </div>' +
+                      '    <p class="mt-3 text-xs text-slate-500 tabular-nums truncate">Lease: ' +
+                      esc(leaseSummary) +
+                      '</p>' +
+                      '  </div>' +
+                      '  <div class="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">' +
+                      '    <button type="button" data-action="open-unit-detail" data-id="' +
+                      esc(u.id) +
+                      '" class="px-3 py-2 min-h-[40px] text-xs font-semibold text-brand-700 bg-brand-50 hover:bg-brand-100 rounded-lg transition-colors whitespace-nowrap">' +
+                      'Unit & lease' +
+                      '</button>' +
+                      '    <div class="flex items-center gap-1.5">' +
+                      '      <button type="button" data-action="open-unit-modal" data-id="' +
+                      esc(u.id) +
+                      '" class="px-3 py-2 min-h-[40px] text-xs font-medium text-slate-700 hover:bg-slate-100 rounded-lg transition-colors whitespace-nowrap">Edit</button>' +
+                      '      <button type="button" data-action="toggle-archive-unit" data-id="' +
+                      esc(u.id) +
+                      '" class="px-3 py-2 min-h-[40px] text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-lg transition-colors whitespace-nowrap">' +
+                      (u.archived ? 'Restore' : 'Archive') +
+                      '</button>' +
+                      '    </div>' +
+                      '  </div>' +
+                      '</div>'
+                    );
+                  })
+                  .join('') +
+                '</div>') +
+            '</div>'
+          );
+        }
+
+        function renderLandlordTenants() {
+          const activeUnits = state.units.filter((u) => !u.archived);
+          const filtered = state.tenants.filter(function (t) {
+            if (state.tenantFilter === 'all') return true;
+            return t.status === state.tenantFilter;
+          });
+
+          return (
+            '<div class="space-y-6">' +
+            '  <div>' +
+            '    <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">Tenants & Invites</h1>' +
+            '    <p class="text-sm text-slate-500 mt-0.5">Invite residents via email or phone and link them to a unit</p>' +
+            '  </div>' +
+            '  <form id="invite-tenant-form" novalidate class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">' +
+            '    <h2 class="text-base font-semibold text-slate-900 mb-3">Invite tenant</h2>' +
+            (activeUnits.length === 0
+              ? '<p class="text-sm text-slate-500">Add an active unit in Properties before inviting a tenant.</p>'
+              : '<div class="grid grid-cols-1 sm:grid-cols-3 gap-3">' +
+                '  <div>' +
+                '    <label for="invite-name" class="block text-xs font-medium text-slate-700 mb-1">Full name</label>' +
+                '    <input id="invite-name" name="name" type="text" placeholder="e.g. Jordan Lee" class="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600 focus:border-brand-600" />' +
+                '    <p id="err-invite-name" class="hidden mt-1 text-xs text-red-600"></p>' +
+                '  </div>' +
+                '  <div>' +
+                '    <label for="invite-contact" class="block text-xs font-medium text-slate-700 mb-1">Email or phone</label>' +
+                '    <input id="invite-contact" name="contact" type="text" placeholder="jordan@email.com or (503) 555-0192" class="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600 focus:border-brand-600" />' +
+                '    <p id="err-invite-contact" class="hidden mt-1 text-xs text-red-600"></p>' +
+                '  </div>' +
+                '  <div>' +
+                '    <label for="invite-unit" class="block text-xs font-medium text-slate-700 mb-1">Link to unit</label>' +
+                '    <select id="invite-unit" name="unitId" class="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600 focus:border-brand-600">' +
+                '      <option value="">Select unit...</option>' +
+                activeUnits
+                  .map(function (u) {
+                    return (
+                      '<option value="' +
+                      esc(u.id) +
+                      '">' +
+                      esc(u.propertyName) +
+                      ' · ' +
+                      esc(u.unitLabel) +
+                      '</option>'
+                    );
+                  })
+                  .join('') +
+                '    </select>' +
+                '    <p id="err-invite-unit" class="hidden mt-1 text-xs text-red-600"></p>' +
+                '  </div>' +
+                '</div>' +
+                '<div class="mt-4 flex justify-end">' +
+                '  <button type="submit" class="w-full sm:w-auto px-5 py-2.5 min-h-[44px] bg-brand-700 hover:bg-brand-800 text-white text-sm font-semibold rounded-xl transition-colors whitespace-nowrap">Send invite</button>' +
+                '</div>') +
+            '  </form>' +
+            '  <div class="bg-white border border-slate-200 rounded-2xl overflow-hidden">' +
+            '    <div class="px-4 sm:px-5 py-3.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">' +
+            '      <h2 class="text-base font-semibold text-slate-900">Roster & Pending Invites</h2>' +
+            '      <div class="inline-flex items-center p-1 bg-slate-100 rounded-lg">' +
+            ['all', 'active', 'pending']
+              .map(function (key) {
+                const label = key === 'all' ? 'All' : key === 'active' ? 'Active' : 'Pending';
+                const isActive = state.tenantFilter === key;
+                return (
+                  '<button type="button" data-action="set-tenant-filter" data-filter="' +
+                  key +
+                  '" class="px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ' +
+                  (isActive
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900') +
+                  '">' +
+                  label +
+                  '</button>'
+                );
+              })
+              .join('') +
+            '      </div>' +
+            '    </div>' +
+            (filtered.length === 0
+              ? renderEmptyState(
+                  'No tenants found',
+                  state.tenantFilter === 'all'
+                    ? 'Use the Invite tenant form above to create a pending invite linked to a unit.'
+                    : 'No tenants match the selected filter.',
+                  state.tenantFilter === 'all' ? null : 'Show all tenants',
+                  state.tenantFilter === 'all' ? null : 'reset-tenant-filter'
+                )
+              : '<div class="divide-y divide-slate-100">' +
+                filtered
+                  .map(function (t) {
+                    const unit = state.units.find((u) => u.id === t.unitId);
+                    const unitLabel = unit
+                      ? unit.propertyName + ' · ' + unit.unitLabel
+                      : 'Unlinked unit';
+                    return (
+                      '<div class="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">' +
+                      '  <div class="min-w-0">' +
+                      '    <div class="flex items-center gap-2 flex-wrap">' +
+                      '      <span class="text-sm font-semibold text-slate-900">' +
+                      esc(t.name) +
+                      '</span>' +
+                      (t.status === 'pending'
+                        ? '<span class="px-2 py-0.5 text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200 rounded-md">Pending invite</span>'
+                        : '<span class="px-2 py-0.5 text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-md">Active</span>') +
+                      '    </div>' +
+                      '    <p class="text-xs sm:text-sm text-slate-500 mt-1">' +
+                      esc(t.contact) +
+                      ' · ' +
+                      esc(unitLabel) +
+                      ' · Invited ' +
+                      fmtDate(t.invitedAt) +
+                      '</p>' +
+                      '  </div>' +
+                      '  <div class="flex items-center gap-2 shrink-0">' +
+                      (t.status === 'pending'
+                        ? '<button type="button" data-action="activate-tenant" data-id="' +
+                          esc(t.id) +
+                          '" class="px-3 py-2 min-h-[40px] text-xs font-semibold text-brand-700 bg-brand-50 hover:bg-brand-100 rounded-lg transition-colors whitespace-nowrap">Mark accepted</button>'
+                        : '') +
+                      '    <button type="button" data-action="remove-tenant" data-id="' +
+                      esc(t.id) +
+                      '" class="px-3 py-2 min-h-[40px] text-xs font-medium text-slate-600 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors whitespace-nowrap">Remove</button>' +
+                      '  </div>' +
+                      '</div>'
+                    );
+                  })
+                  .join('') +
+                '</div>') +
+            '  </div>' +
+            '</div>'
+          );
+        }
+
+        function renderLandlordExpenses() {
+          const props = getUniquePropertyNames();
+          const filters = state.expenseFilters;
+          const filtered = state.expenses
+            .filter(function (e) {
+              if (filters.property !== 'all' && e.propertyName !== filters.property) return false;
+              if (filters.category !== 'all' && e.category !== filters.category) return false;
+              if (filters.search) {
+                const q = filters.search.toLowerCase();
+                const match =
+                  (e.note || '').toLowerCase().includes(q) ||
+                  e.propertyName.toLowerCase().includes(q) ||
+                  e.category.toLowerCase().includes(q);
+                if (!match) return false;
+              }
+              return true;
+            })
+            .sort((a, b) => (a.date < b.date ? 1 : -1));
+
+          const totalFiltered = filtered.reduce((s, e) => s + Number(e.amount || 0), 0);
+
+          return (
+            '<div class="space-y-6">' +
+            '  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">' +
+            '    <div>' +
+            '      <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">Expenses</h1>' +
+            '      <p class="text-sm text-slate-500 mt-0.5">Track repairs, utilities, insurance, and upload receipt photos</p>' +
+            '    </div>' +
+            '    <button type="button" data-action="open-expense-modal" class="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] bg-brand-700 hover:bg-brand-800 text-white text-sm font-semibold rounded-xl transition-colors whitespace-nowrap shrink-0">' +
+            '      <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>' +
+            '      Add expense' +
+            '    </button>' +
+            '  </div>' +
+            '  <div class="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">' +
+            '    <div class="flex-1">' +
+            '      <input id="exp-filter-search" type="search" value="' +
+            esc(filters.search) +
+            '" placeholder="Search notes or property..." class="w-full px-3 py-2 min-h-[42px] text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600 focus:bg-white" />' +
+            '    </div>' +
+            '    <div class="grid grid-cols-2 sm:flex gap-2">' +
+            '      <select id="exp-filter-property" aria-label="Filter by property" class="px-3 py-2 min-h-[42px] text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600">' +
+            '        <option value="all">All properties</option>' +
+            props
+              .map(function (p) {
+                return (
+                  '<option value="' +
+                  esc(p) +
+                  '" ' +
+                  (filters.property === p ? 'selected' : '') +
+                  '>' +
+                  esc(p) +
+                  '</option>'
+                );
+              })
+              .join('') +
+            '      </select>' +
+            '      <select id="exp-filter-category" aria-label="Filter by category" class="px-3 py-2 min-h-[42px] text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600">' +
+            '        <option value="all">All categories</option>' +
+            EXPENSE_CATEGORIES.map(function (c) {
+              return (
+                '<option value="' +
+                esc(c) +
+                '" ' +
+                (filters.category === c ? 'selected' : '') +
+                '>' +
+                esc(c) +
+                '</option>'
+              );
+            }).join('') +
+            '      </select>' +
+            '    </div>' +
+            '  </div>' +
+            '  <div class="bg-white border border-slate-200 rounded-2xl overflow-hidden">' +
+            '    <div class="px-4 sm:px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">' +
+            '      <span class="text-sm font-semibold text-slate-900 tabular-nums">' +
+            filtered.length +
+            (filtered.length === 1 ? ' expense' : ' expenses') +
+            '</span>' +
+            '      <span class="text-sm font-bold text-slate-900 tabular-nums">Total: ' +
+            fmtCurrencyExact(totalFiltered) +
+            '</span>' +
+            '    </div>' +
+            (filtered.length === 0
+              ? renderEmptyState(
+                  'No matching expenses',
+                  state.expenses.length === 0
+                    ? 'Log your first property expense with optional receipt photo.'
+                    : 'Try clearing or adjusting your property, category, or search filters.',
+                  state.expenses.length === 0 ? 'Add expense' : 'Clear filters',
+                  state.expenses.length === 0 ? 'open-expense-modal' : 'clear-expense-filters'
+                )
+              : '<div class="divide-y divide-slate-100">' +
+                filtered
+                  .map(function (e) {
+                    return (
+                      '<div class="p-4 sm:px-5 flex items-start sm:items-center justify-between gap-3">' +
+                      '  <div class="flex items-start gap-3 min-w-0">' +
+                      (e.receiptImageDataUrl
+                        ? '<button type="button" data-action="view-receipt-photo" data-id="' +
+                          esc(e.id) +
+                          '" class="w-12 h-12 rounded-xl overflow-hidden border border-slate-200 shrink-0 hover:opacity-90 transition-opacity" title="View receipt photo">' +
+                          '  <img src="' +
+                          esc(e.receiptImageDataUrl) +
+                          '" alt="Expense receipt" class="w-full h-full object-cover" />' +
+                          '</button>'
+                        : '<div class="w-12 h-12 rounded-xl bg-slate-100 text-slate-400 flex items-center justify-center shrink-0">' +
+                          ICONS.expenses +
+                          '</div>') +
+                      '    <div class="min-w-0">' +
+                      '      <p class="text-sm font-semibold text-slate-900 truncate">' +
+                      esc(e.category) +
+                      '</p>' +
+                      '      <p class="text-xs text-slate-500 mt-0.5">' +
+                      esc(e.propertyName) +
+                      ' · <span class="tabular-nums">' +
+                      fmtDate(e.date) +
+                      '</span></p>' +
+                      (e.note
+                        ? '<p class="text-xs text-slate-600 mt-1 break-words">' +
+                          esc(e.note) +
+                          '</p>'
+                        : '') +
+                      '    </div>' +
+                      '  </div>' +
+                      '  <div class="flex items-center gap-2 shrink-0">' +
+                      '    <span class="text-sm sm:text-base font-bold text-slate-900 tabular-nums">' +
+                      fmtCurrencyExact(e.amount) +
+                      '</span>' +
+                      '    <button type="button" data-action="delete-expense" data-id="' +
+                      esc(e.id) +
+                      '" aria-label="Delete expense" class="min-w-[36px] min-h-[36px] flex items-center justify-center text-slate-400 hover:text-red-600 rounded-lg transition-colors">' +
+                      '      <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>' +
+                      '    </button>' +
+                      '  </div>' +
+                      '</div>'
+                    );
+                  })
+                  .join('') +
+                '</div>') +
+            '  </div>' +
+            '</div>'
+          );
+        }
+
+        function getReportData() {
+          const rf = state.reportFilters;
+          const yearsSet = new Set([String(new Date().getFullYear())]);
+          state.payments.forEach((p) => {
+            if (p.date && p.date.length >= 4) yearsSet.add(p.date.slice(0, 4));
+          });
+          state.expenses.forEach((e) => {
+            if (e.date && e.date.length >= 4) yearsSet.add(e.date.slice(0, 4));
+          });
+          const years = Array.from(yearsSet).sort((a, b) => (a < b ? 1 : -1));
+          const props = getUniquePropertyNames();
+
+          const unitMap = {};
+          state.units.forEach((u) => {
+            unitMap[u.id] = u;
+          });
+
+          const matchingPayments = state.payments.filter(function (p) {
+            if (p.status !== 'succeeded') return false;
+            if (rf.year !== 'all' && (!p.date || !p.date.startsWith(rf.year))) return false;
+            const unit = unitMap[p.unitId];
+            const propName = unit ? unit.propertyName : 'Unknown Property';
+            if (rf.property !== 'all' && propName !== rf.property) return false;
+            return true;
+          });
+
+          const matchingExpenses = state.expenses.filter(function (e) {
+            if (rf.year !== 'all' && (!e.date || !e.date.startsWith(rf.year))) return false;
+            if (rf.property !== 'all' && e.propertyName !== rf.property) return false;
+            return true;
+          });
+
+          const totalIncome = matchingPayments.reduce((s, p) => s + Number(p.amount || 0), 0);
+          const totalExpenses = matchingExpenses.reduce((s, e) => s + Number(e.amount || 0), 0);
+          const netIncome = totalIncome - totalExpenses;
+
+          const byProperty = {};
+          const propKeys = rf.property === 'all' ? props : [rf.property];
+          propKeys.forEach(function (name) {
+            byProperty[name] = { property: name, income: 0, expenses: 0 };
+          });
+
+          matchingPayments.forEach(function (p) {
+            const unit = unitMap[p.unitId];
+            const propName = unit ? unit.propertyName : 'Other';
+            if (!byProperty[propName]) {
+              byProperty[propName] = { property: propName, income: 0, expenses: 0 };
+            }
+            byProperty[propName].income += Number(p.amount || 0);
+          });
+
+          matchingExpenses.forEach(function (e) {
+            const propName = e.propertyName || 'Other';
+            if (!byProperty[propName]) {
+              byProperty[propName] = { property: propName, income: 0, expenses: 0 };
+            }
+            byProperty[propName].expenses += Number(e.amount || 0);
+          });
+
+          const byCategory = {};
+          matchingExpenses.forEach(function (e) {
+            byCategory[e.category] = (byCategory[e.category] || 0) + Number(e.amount || 0);
+          });
+
+          return {
+            years: years,
+            props: props,
+            matchingPayments: matchingPayments,
+            matchingExpenses: matchingExpenses,
+            totalIncome: totalIncome,
+            totalExpenses: totalExpenses,
+            netIncome: netIncome,
+            propertyRows: Object.values(byProperty),
+            categoryRows: Object.entries(byCategory).sort((a, b) => b[1] - a[1]),
+          };
+        }
+
+        function renderLandlordReports() {
+          const rf = state.reportFilters;
+          const r = getReportData();
+          const hasRows = r.matchingPayments.length > 0 || r.matchingExpenses.length > 0;
+
+          return (
+            '<div class="space-y-6">' +
+            '  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">' +
+            '    <div>' +
+            '      <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">Financial Reports</h1>' +
+            '      <p class="text-sm text-slate-500 mt-0.5">Income and expense totals by year and property</p>' +
+            '    </div>' +
+            '    <button type="button" data-action="download-csv" class="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold rounded-xl transition-colors whitespace-nowrap shrink-0">' +
+            '      <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>' +
+            '      Download CSV' +
+            '    </button>' +
+            '  </div>' +
+            '  <div class="bg-white border border-slate-200 rounded-2xl p-4 grid grid-cols-2 gap-3">' +
+            '    <div>' +
+            '      <label for="report-year" class="block text-xs font-medium text-slate-500 mb-1">Year</label>' +
+            '      <select id="report-year" class="w-full px-3 py-2 min-h-[42px] text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600">' +
+            '        <option value="all" ' +
+            (rf.year === 'all' ? 'selected' : '') +
+            '>All years</option>' +
+            r.years
+              .map(function (y) {
+                return (
+                  '<option value="' +
+                  esc(y) +
+                  '" ' +
+                  (rf.year === y ? 'selected' : '') +
+                  '>' +
+                  esc(y) +
+                  '</option>'
+                );
+              })
+              .join('') +
+            '      </select>' +
+            '    </div>' +
+            '    <div>' +
+            '      <label for="report-property" class="block text-xs font-medium text-slate-500 mb-1">Property</label>' +
+            '      <select id="report-property" class="w-full px-3 py-2 min-h-[42px] text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600">' +
+            '        <option value="all" ' +
+            (rf.property === 'all' ? 'selected' : '') +
+            '>All properties</option>' +
+            r.props
+              .map(function (p) {
+                return (
+                  '<option value="' +
+                  esc(p) +
+                  '" ' +
+                  (rf.property === p ? 'selected' : '') +
+                  '>' +
+                  esc(p) +
+                  '</option>'
+                );
+              })
+              .join('') +
+            '      </select>' +
+            '    </div>' +
+            '  </div>' +
+            '  <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">' +
+            '    <div class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">' +
+            '      <p class="text-xs font-medium text-slate-500">Total income</p>' +
+            '      <p class="mt-2 text-2xl font-bold text-emerald-700 tabular-nums">' +
+            fmtCurrencyExact(r.totalIncome) +
+            '</p>' +
+            '      <p class="mt-1 text-xs text-slate-500 tabular-nums">' +
+            r.matchingPayments.length +
+            ' rent payments</p>' +
+            '    </div>' +
+            '    <div class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">' +
+            '      <p class="text-xs font-medium text-slate-500">Total expenses</p>' +
+            '      <p class="mt-2 text-2xl font-bold text-slate-900 tabular-nums">' +
+            fmtCurrencyExact(r.totalExpenses) +
+            '</p>' +
+            '      <p class="mt-1 text-xs text-slate-500 tabular-nums">' +
+            r.matchingExpenses.length +
+            ' logged expenses</p>' +
+            '    </div>' +
+            '    <div class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">' +
+            '      <p class="text-xs font-medium text-slate-500">Net income</p>' +
+            '      <p class="mt-2 text-2xl font-bold tabular-nums ' +
+            (r.netIncome >= 0 ? 'text-slate-900' : 'text-red-600') +
+            '">' +
+            fmtCurrencyExact(r.netIncome) +
+            '</p>' +
+            '      <p class="mt-1 text-xs text-slate-500">Income minus expenses</p>' +
+            '    </div>' +
+            '  </div>' +
+            (!hasRows
+              ? '<div class="bg-white border border-slate-200 rounded-2xl">' +
+                renderEmptyState(
+                  'No financial activity for this filter',
+                  'Try selecting another year or property, or record rent payments and expenses.',
+                  'Reset report filters',
+                  'reset-report-filters'
+                ) +
+                '</div>'
+              : '<div class="grid grid-cols-1 lg:grid-cols-2 gap-4">' +
+                '  <div class="bg-white border border-slate-200 rounded-2xl overflow-hidden">' +
+                '    <div class="px-5 py-4 border-b border-slate-100">' +
+                '      <h2 class="text-base font-semibold text-slate-900">By Property</h2>' +
+                '    </div>' +
+                '    <div class="overflow-x-auto">' +
+                '      <table class="w-full text-sm">' +
+                '        <thead class="bg-slate-50 text-xs text-slate-500 border-b border-slate-100">' +
+                '          <tr>' +
+                '            <th class="text-left font-medium px-5 py-2.5">Property</th>' +
+                '            <th class="text-right font-medium px-4 py-2.5">Income</th>' +
+                '            <th class="text-right font-medium px-4 py-2.5">Expenses</th>' +
+                '            <th class="text-right font-medium px-5 py-2.5">Net</th>' +
+                '          </tr>' +
+                '        </thead>' +
+                '        <tbody class="divide-y divide-slate-100">' +
+                r.propertyRows
+                  .map(function (row) {
+                    const net = row.income - row.expenses;
+                    return (
+                      '<tr>' +
+                      '  <td class="px-5 py-3 font-medium text-slate-900">' +
+                      esc(row.property) +
+                      '</td>' +
+                      '  <td class="px-4 py-3 text-right text-emerald-700 tabular-nums">' +
+                      fmtCurrency(row.income) +
+                      '</td>' +
+                      '  <td class="px-4 py-3 text-right text-slate-600 tabular-nums">' +
+                      fmtCurrency(row.expenses) +
+                      '</td>' +
+                      '  <td class="px-5 py-3 text-right font-semibold tabular-nums ' +
+                      (net >= 0 ? 'text-slate-900' : 'text-red-600') +
+                      '">' +
+                      fmtCurrency(net) +
+                      '</td>' +
+                      '</tr>'
+                    );
+                  })
+                  .join('') +
+                '        </tbody>' +
+                '      </table>' +
+                '    </div>' +
+                '  </div>' +
+                '  <div class="bg-white border border-slate-200 rounded-2xl overflow-hidden">' +
+                '    <div class="px-5 py-4 border-b border-slate-100">' +
+                '      <h2 class="text-base font-semibold text-slate-900">Expenses by Category</h2>' +
+                '    </div>' +
+                (r.categoryRows.length === 0
+                  ? '<div class="p-6 text-center text-sm text-slate-500">No expenses logged for this period.</div>'
+                  : '<div class="p-5 space-y-3.5">' +
+                    r.categoryRows
+                      .map(function (entry) {
+                        const pct =
+                          r.totalExpenses > 0
+                            ? Math.round((entry[1] / r.totalExpenses) * 100)
+                            : 0;
+                        return (
+                          '<div>' +
+                          '  <div class="flex items-center justify-between text-xs sm:text-sm mb-1">' +
+                          '    <span class="font-medium text-slate-800">' +
+                          esc(entry[0]) +
+                          '</span>' +
+                          '    <span class="font-semibold text-slate-900 tabular-nums">' +
+                          fmtCurrencyExact(entry[1]) +
+                          ' <span class="text-slate-400 font-normal">(' +
+                          pct +
+                          '%)</span></span>' +
+                          '  </div>' +
+                          '  <div class="h-2 bg-slate-100 rounded-full overflow-hidden">' +
+                          '    <div class="h-full bg-brand-700 rounded-full" style="width:' +
+                          pct +
+                          '%"></div>' +
+                          '  </div>' +
+                          '</div>'
+                        );
+                      })
+                      .join('') +
+                    '</div>') +
+                '  </div>' +
+                '</div>') +
+            '</div>'
+          );
+        }
+
+        // ----------------- TENANT VIEWS -----------------
+
+        function getActiveTenantUnit() {
+          const activeUnits = state.units.filter((u) => !u.archived);
+          if (activeUnits.length === 0) return null;
+          let found = activeUnits.find((u) => u.id === state.selectedTenantUnitId);
+          if (!found) {
+            found =
+              activeUnits.find((u) => u.status !== 'Paid') ||
+              activeUnits[0];
+            state.selectedTenantUnitId = found.id;
+          }
+          return found;
+        }
+
+        function renderTenantSwitcher(currentUnit) {
+          const activeUnits = state.units.filter((u) => !u.archived);
+          if (activeUnits.length === 0) return '';
+          return (
+            '<div class="bg-white border border-slate-200 rounded-2xl p-3.5 sm:px-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">' +
+            '  <div class="text-xs text-slate-500">Previewing resident portal for:</div>' +
+            '  <select id="tenant-unit-switcher" aria-label="Select tenant unit" class="px-3 py-2 min-h-[40px] text-xs sm:text-sm font-medium bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600">' +
+            activeUnits
+              .map(function (u) {
+                const t = getUnitTenant(u.id);
+                const label =
+                  (t ? t.name : 'Vacant') +
+                  ' · ' +
+                  u.propertyName +
+                  ' (' +
+                  u.unitLabel +
+                  ') — ' +
+                  u.status;
+                return (
+                  '<option value="' +
+                  esc(u.id) +
+                  '" ' +
+                  (u.id === currentUnit.id ? 'selected' : '') +
+                  '>' +
+                  esc(label) +
+                  '</option>'
+                );
+              })
+              .join('') +
+            '  </select>' +
+            '</div>'
+          );
+        }
+
+        function renderTenantHome() {
+          const unit = getActiveTenantUnit();
+          if (!unit) {
+            return (
+              '<div class="bg-white border border-slate-200 rounded-2xl">' +
+              renderEmptyState(
+                'No active units available',
+                'Switch to Landlord view to add a property and unit first.',
+                'Switch to Landlord view',
+                'switch-to-landlord'
+              ) +
+              '</div>'
+            );
+          }
+
+          const tenant = getUnitTenant(unit.id);
+          const nextDue = getNextDueDateISO(unit.dueDay);
+          const monthLabel = fmtMonthYear(new Date());
+          const lease = unit.lease;
+          const daysLeft = lease ? getDaysRemaining(lease.endDate) : null;
+          const latestPayment = state.payments
+            .filter((p) => p.unitId === unit.id && p.status === 'succeeded')
+            .sort((a, b) => (a.date < b.date ? 1 : -1))[0];
+
+          return (
+            '<div class="space-y-5">' +
+            renderTenantSwitcher(unit) +
+            '  <div class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-7">' +
+            '    <div class="flex items-start justify-between gap-3">' +
+            '      <div>' +
+            '        <p class="text-xs font-medium text-slate-500">' +
+            esc(monthLabel) +
+            ' rent statement</p>' +
+            '        <h1 class="text-lg sm:text-xl font-bold text-slate-900 mt-1">' +
+            esc(unit.propertyName) +
+            ' · ' +
+            esc(unit.unitLabel) +
+            '</h1>' +
+            '        <p class="text-xs sm:text-sm text-slate-500 mt-0.5">' +
+            esc(unit.address) +
+            (tenant ? ' · Resident: ' + esc(tenant.name) : '') +
+            '</p>' +
+            '      </div>' +
+            statusBadgeHTML(unit.status) +
+            '    </div>' +
+            '    <div class="mt-6 pt-6 border-t border-slate-100 flex flex-col sm:flex-row sm:items-end justify-between gap-5">' +
+            '      <div>' +
+            '        <p class="text-xs font-medium text-slate-500">' +
+            (unit.status === 'Paid' ? 'Paid for ' + esc(monthLabel) : 'Amount due') +
+            '</p>' +
+            '        <p class="text-4xl sm:text-5xl font-bold tracking-tight text-slate-900 tabular-nums mt-1">' +
+            fmtCurrencyExact(unit.rentAmount) +
+            '</p>' +
+            '        <p class="text-sm text-slate-600 mt-2 tabular-nums">' +
+            (unit.status === 'Late'
+              ? '<span class="text-red-600 font-semibold">Overdue</span> · Was due ' +
+                fmtDate(nextDue)
+              : unit.status === 'Paid'
+              ? 'Next due date: ' + ordinalDay(unit.dueDay) + ' of next month'
+              : 'Due date: ' + fmtDate(nextDue)) +
+            '</p>' +
+            '      </div>' +
+            '      <div class="w-full sm:w-auto">' +
+            (unit.status === 'Paid'
+              ? '<div class="flex flex-col sm:flex-row gap-2">' +
+                (latestPayment
+                  ? '<button type="button" data-action="open-receipt" data-id="' +
+                    esc(latestPayment.id) +
+                    '" class="w-full sm:w-auto px-5 py-3 min-h-[48px] bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold rounded-xl transition-colors whitespace-nowrap">View latest receipt</button>'
+                  : '') +
+                '  <button type="button" data-action="open-pay-sheet" data-id="' +
+                esc(unit.id) +
+                '" class="w-full sm:w-auto px-4 py-3 min-h-[48px] bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-sm font-medium rounded-xl transition-colors whitespace-nowrap">Make another payment</button>' +
+                '</div>'
+              : '<button type="button" data-action="open-pay-sheet" data-id="' +
+                esc(unit.id) +
+                '" class="w-full sm:w-auto px-8 py-3.5 min-h-[52px] bg-brand-700 hover:bg-brand-800 active:scale-[0.99] text-white text-base font-semibold rounded-xl shadow-sm transition-all whitespace-nowrap">' +
+                'Pay rent · ' +
+                fmtCurrency(unit.rentAmount) +
+                '</button>') +
+            '      </div>' +
+            '    </div>' +
+            (unit.status === 'Late'
+              ? '<div class="mt-5 p-3.5 bg-red-50 border border-red-200 rounded-xl text-xs sm:text-sm text-red-800">' +
+                'Your unit is currently flagged as <strong>Late</strong>. Submit a payment above to clear your balance and generate a receipt.' +
+                '</div>'
+              : '') +
+            '  </div>' +
+            '  <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">' +
+            '    <div class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3">' +
+            '      <div>' +
+            '        <p class="text-xs text-slate-500">Lease summary</p>' +
+            '        <p class="text-sm font-semibold text-slate-900 mt-1 tabular-nums">' +
+            (lease
+              ? fmtDate(lease.startDate) + ' – ' + fmtDate(lease.endDate)
+              : 'No lease uploaded yet') +
+            '</p>' +
+            (daysLeft !== null
+              ? '<p class="text-xs text-slate-500 mt-0.5 tabular-nums">' +
+                (daysLeft >= 0 ? daysLeft + ' days remaining' : 'Expired') +
+                '</p>'
+              : '') +
+            '      </div>' +
+            '      <button type="button" data-action="set-tab" data-tab="lease" class="px-3 py-2 min-h-[40px] text-xs font-semibold text-brand-700 bg-brand-50 hover:bg-brand-100 rounded-lg transition-colors whitespace-nowrap">Lease details</button>' +
+            '    </div>' +
+            '    <div class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3">' +
+            '      <div>' +
+            '        <p class="text-xs text-slate-500">Payment history</p>' +
+            '        <p class="text-sm font-semibold text-slate-900 mt-1">' +
+            (latestPayment
+              ? 'Last paid ' + fmtDate(latestPayment.date)
+              : 'No payments logged yet') +
+            '</p>' +
+            (latestPayment
+              ? '<p class="text-xs text-slate-500 mt-0.5 tabular-nums">' +
+                fmtCurrencyExact(latestPayment.amount) +
+                ' · ' +
+                esc(latestPayment.receiptNumber) +
+                '</p>'
+              : '') +
+            '      </div>' +
+            '      <button type="button" data-action="set-tab" data-tab="payments" class="px-3 py-2 min-h-[40px] text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap">All receipts</button>' +
+            '    </div>' +
+            '  </div>' +
+            '</div>'
+          );
+        }
+
+        function renderTenantPayments() {
+          const unit = getActiveTenantUnit();
+          if (!unit) return renderTenantHome();
+
+          const unitPayments = state.payments
+            .filter((p) => p.unitId === unit.id)
+            .sort((a, b) => (a.date < b.date ? 1 : -1));
+
+          return (
+            '<div class="space-y-5">' +
+            renderTenantSwitcher(unit) +
+            '  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">' +
+            '    <div>' +
+            '      <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">Payment History</h1>' +
+            '      <p class="text-sm text-slate-500 mt-0.5">Download or print official rent receipts for ' +
+            esc(unit.unitLabel) +
+            '</p>' +
+            '    </div>' +
+            (unit.status !== 'Paid'
+              ? '<button type="button" data-action="open-pay-sheet" data-id="' +
+                esc(unit.id) +
+                '" class="px-4 py-2.5 min-h-[44px] bg-brand-700 hover:bg-brand-800 text-white text-sm font-semibold rounded-xl transition-colors whitespace-nowrap">Pay rent now</button>'
+              : '') +
+            '  </div>' +
+            '  <div class="bg-white border border-slate-200 rounded-2xl overflow-hidden">' +
+            (unitPayments.length === 0
+              ? renderEmptyState(
+                  'No payment history yet',
+                  'Once you submit a rent payment for this unit, your downloadable receipts will appear here.',
+                  'Pay rent now',
+                  'open-pay-sheet-current'
+                )
+              : '<div class="divide-y divide-slate-100">' +
+                unitPayments
+                  .map(function (p) {
+                    const isFail = p.status === 'failed';
+                    return (
+                      '<div class="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">' +
+                      '  <div>' +
+                      '    <div class="flex items-center gap-2">' +
+                      '      <span class="text-sm font-semibold text-slate-900 tabular-nums">' +
+                      fmtCurrencyExact(p.amount) +
+                      '</span>' +
+                      (isFail
+                        ? '<span class="px-2 py-0.5 text-xs font-semibold bg-red-50 text-red-700 border border-red-200 rounded-md">Failed</span>'
+                        : '<span class="px-2 py-0.5 text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-md">Paid</span>') +
+                      '    </div>' +
+                      '    <p class="text-xs text-slate-500 mt-1 tabular-nums">' +
+                      fmtDate(p.date) +
+                      ' · ' +
+                      esc(p.method) +
+                      ' · Receipt ' +
+                      esc(p.receiptNumber) +
+                      '</p>' +
+                      '  </div>' +
+                      (!isFail
+                        ? '<button type="button" data-action="open-receipt" data-id="' +
+                          esc(p.id) +
+                          '" class="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[40px] text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0">' +
+                          '<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>' +
+                          'Receipt</button>'
+                        : '<span class="text-xs text-red-600">Card declined</span>') +
+                      '</div>'
+                    );
+                  })
+                  .join('') +
+                '</div>') +
+            '  </div>' +
+            '</div>'
+          );
+        }
+
+        function renderTenantLease() {
+          const unit = getActiveTenantUnit();
+          if (!unit) return renderTenantHome();
+          const tenant = getUnitTenant(unit.id);
+          const lease = unit.lease;
+          const daysLeft = lease ? getDaysRemaining(lease.endDate) : null;
+          const progress = lease ? getLeaseProgress(lease.startDate, lease.endDate) : 0;
+
+          return (
+            '<div class="space-y-5">' +
+            renderTenantSwitcher(unit) +
+            '  <div>' +
+            '    <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">Lease Details & Key Dates</h1>' +
+            '    <p class="text-sm text-slate-500 mt-0.5">' +
+            esc(unit.propertyName) +
+            ' · ' +
+            esc(unit.unitLabel) +
+            '</p>' +
+            '  </div>' +
+            (!lease
+              ? '<div class="bg-white border border-slate-200 rounded-2xl">' +
+                renderEmptyState(
+                  'No lease attached yet',
+                  'Your landlord has not uploaded lease dates for this unit yet.',
+                  null,
+                  null
+                ) +
+                '</div>'
+              : '<div class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-6">' +
+                '  <div class="flex flex-wrap items-center justify-between gap-3">' +
+                '    <div class="flex items-center gap-3">' +
+                '      <div class="w-10 h-10 rounded-xl bg-brand-50 text-brand-700 flex items-center justify-center shrink-0">' +
+                ICONS.lease +
+                '</div>' +
+                '      <div>' +
+                '        <p class="text-sm font-semibold text-slate-900">' +
+                esc(lease.fileName) +
+                '</p>' +
+                '        <p class="text-xs text-slate-500">Signed residential lease agreement</p>' +
+                '      </div>' +
+                '    </div>' +
+                '    <span class="text-sm font-semibold tabular-nums ' +
+                (daysLeft !== null && daysLeft <= 30 ? 'text-amber-700' : 'text-brand-700') +
+                '">' +
+                (daysLeft === null
+                  ? ''
+                  : daysLeft < 0
+                  ? 'Expired ' + Math.abs(daysLeft) + ' days ago'
+                  : daysLeft + ' days remaining') +
+                '</span>' +
+                '  </div>' +
+                '  <div>' +
+                '    <div class="flex justify-between text-xs text-slate-500 mb-1.5 tabular-nums">' +
+                '      <span>Term progress</span>' +
+                '      <span>' +
+                progress +
+                '% elapsed</span>' +
+                '    </div>' +
+                '    <div class="h-2.5 bg-slate-100 rounded-full overflow-hidden">' +
+                '      <div class="h-full bg-brand-700 rounded-full" style="width:' +
+                progress +
+                '%"></div>' +
+                '    </div>' +
+                '  </div>' +
+                '  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">' +
+                '    <div class="p-4 bg-slate-50 rounded-xl">' +
+                '      <p class="text-xs text-slate-500">Lease start date</p>' +
+                '      <p class="text-sm font-semibold text-slate-900 mt-1 tabular-nums">' +
+                fmtDate(lease.startDate) +
+                '</p>' +
+                '    </div>' +
+                '    <div class="p-4 bg-slate-50 rounded-xl">' +
+                '      <p class="text-xs text-slate-500">Lease end date</p>' +
+                '      <p class="text-sm font-semibold text-slate-900 mt-1 tabular-nums">' +
+                fmtDate(lease.endDate) +
+                '</p>' +
+                '    </div>' +
+                '    <div class="p-4 bg-slate-50 rounded-xl">' +
+                '      <p class="text-xs text-slate-500">Monthly rent</p>' +
+                '      <p class="text-sm font-semibold text-slate-900 mt-1 tabular-nums">' +
+                fmtCurrencyExact(lease.rentAmount) +
+                '</p>' +
+                '    </div>' +
+                '    <div class="p-4 bg-slate-50 rounded-xl">' +
+                '      <p class="text-xs text-slate-500">Monthly due day</p>' +
+                '      <p class="text-sm font-semibold text-slate-900 mt-1">' +
+                ordinalDay(unit.dueDay) +
+                ' of each month</p>' +
+                '    </div>' +
+                '  </div>' +
+                '  <div class="pt-4 border-t border-slate-100 text-xs text-slate-500">' +
+                '    Property: ' +
+                esc(unit.address) +
+                (tenant ? ' · Lessee: ' + esc(tenant.name) : '') +
+                '  </div>' +
+                '</div>') +
+            '</div>'
+          );
+        }
+
+        function renderEmptyState(title, subtitle, ctaLabel, ctaAction) {
+          return (
+            '<div class="p-8 sm:p-10 text-center">' +
+            '  <div class="w-11 h-11 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-3">' +
+            '    <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="8" y1="12" x2="16" y2="12"/></svg>' +
+            '  </div>' +
+            '  <h3 class="text-sm font-semibold text-slate-900">' +
+            esc(title) +
+            '</h3>' +
+            '  <p class="text-xs sm:text-sm text-slate-500 mt-1 max-w-sm mx-auto">' +
+            esc(subtitle) +
+            '</p>' +
+            (ctaLabel && ctaAction
+              ? '<button type="button" data-action="' +
+                esc(ctaAction) +
+                '" class="mt-4 px-4 py-2.5 min-h-[42px] bg-brand-700 hover:bg-brand-800 text-white text-xs font-semibold rounded-xl transition-colors">' +
+                esc(ctaLabel) +
+                '</button>'
+              : '') +
+            '</div>'
+          );
+        }
+
+        // ----------------- MODALS & SHEETS -----------------
+
+        function renderModal() {
+          if (!activeModal) return '';
+
+          if (activeModal.type === 'unit') {
+            const u = activeModal.payload || {};
+            const isEdit = Boolean(u.id);
+            return modalShell(
+              isEdit ? 'Edit unit' : 'Add property & unit',
+              '<form id="unit-form" novalidate class="space-y-4">' +
+                '<input type="hidden" name="id" value="' +
+                esc(u.id || '') +
+                '" />' +
+                '<div>' +
+                '  <label for="u-prop" class="block text-xs font-medium text-slate-700 mb-1">Property name</label>' +
+                '  <input id="u-prop" name="propertyName" type="text" value="' +
+                esc(u.propertyName || '') +
+                '" placeholder="e.g. Maple Street Duplex" class="w-full px-3 py-2.5 min-h-[44px] text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600" />' +
+                '  <p id="err-u-prop" class="hidden mt-1 text-xs text-red-600"></p>' +
+                '</div>' +
+                '<div>' +
+                '  <label for="u-label" class="block text-xs font-medium text-slate-700 mb-1">Unit label</label>' +
+                '  <input id="u-label" name="unitLabel" type="text" value="' +
+                esc(u.unitLabel || '') +
+                '" placeholder="e.g. Unit 1A or Main House" class="w-full px-3 py-2.5 min-h-[44px] text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600" />' +
+                '  <p id="err-u-label" class="hidden mt-1 text-xs text-red-600"></p>' +
+                '</div>' +
+                '<div>' +
+                '  <label for="u-addr" class="block text-xs font-medium text-slate-700 mb-1">Street address</label>' +
+                '  <input id="u-addr" name="address" type="text" value="' +
+                esc(u.address || '') +
+                '" placeholder="412 Maple St, Portland, OR" class="w-full px-3 py-2.5 min-h-[44px] text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600" />' +
+                '  <p id="err-u-addr" class="hidden mt-1 text-xs text-red-600"></p>' +
+                '</div>' +
+                '<div class="grid grid-cols-2 gap-3">' +
+                '  <div>' +
+                '    <label for="u-rent" class="block text-xs font-medium text-slate-700 mb-1">Monthly rent ($)</label>' +
+                '    <input id="u-rent" name="rentAmount" type="number" step="0.01" min="1" value="' +
+                esc(u.rentAmount || '') +
+                '" placeholder="1850" class="w-full px-3 py-2.5 min-h-[44px] text-sm border border-slate-300 rounded-xl tabular-nums focus:outline-none focus:ring-2 focus:ring-brand-600" />' +
+                '    <p id="err-u-rent" class="hidden mt-1 text-xs text-red-600"></p>' +
+                '  </div>' +
+                '  <div>' +
+                '    <label for="u-due" class="block text-xs font-medium text-slate-700 mb-1">Due day (1–28)</label>' +
+                '    <input id="u-due" name="dueDay" type="number" min="1" max="28" value="' +
+                esc(u.dueDay || 1) +
+                '" class="w-full px-3 py-2.5 min-h-[44px] text-sm border border-slate-300 rounded-xl tabular-nums focus:outline-none focus:ring-2 focus:ring-brand-600" />' +
+                '    <p id="err-u-due" class="hidden mt-1 text-xs text-red-600"></p>' +
+                '  </div>' +
+                '</div>' +
+                '<div class="pt-2 flex items-center justify-end gap-2">' +
+                '  <button type="button" data-action="close-modal" class="px-4 py-2.5 min-h-[44px] text-sm font-medium text-slate-700 hover:bg-slate-100 rounded-xl">Cancel</button>' +
+                '  <button type="submit" class="px-5 py-2.5 min-h-[44px] bg-brand-700 hover:bg-brand-800 text-white text-sm font-semibold rounded-xl">' +
+                (isEdit ? 'Save changes' : 'Add unit') +
+                '</button>' +
+                '</div>' +
+                '</form>'
+            );
+          }
+
+          if (activeModal.type === 'lease') {
+            const unit = state.units.find((u) => u.id === activeModal.payload);
+            if (!unit) return '';
+            const lease = unit.lease || {};
+            const now = new Date();
+            const defaultStart = lease.startDate || toISODate(now);
+            const defaultEnd = lease.endDate || addDaysISO(now, 365);
+
+            return modalShell(
+              'Lease for ' + unit.propertyName + ' · ' + unit.unitLabel,
+              '<form id="lease-form" novalidate class="space-y-4">' +
+                '<input type="hidden" name="unitId" value="' +
+                esc(unit.id) +
+                '" />' +
+                '<div>' +
+                '  <label for="l-file-input" class="block text-xs font-medium text-slate-700 mb-1">Attach lease document (optional file picker)</label>' +
+                '  <input id="l-file-input" type="file" accept=".pdf,.doc,.docx,image/*" class="block w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-slate-100 file:text-slate-700 hover:file:bg-slate-200" />' +
+                '</div>' +
+                '<div>' +
+                '  <label for="l-filename" class="block text-xs font-medium text-slate-700 mb-1">Lease file name</label>' +
+                '  <input id="l-filename" name="fileName" type="text" value="' +
+                esc(lease.fileName || '') +
+                '" placeholder="e.g. Unit_1A_Signed_Lease.pdf" class="w-full px-3 py-2.5 min-h-[44px] text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600" />' +
+                '  <p id="err-l-filename" class="hidden mt-1 text-xs text-red-600"></p>' +
+                '</div>' +
+                '<div class="grid grid-cols-2 gap-3">' +
+                '  <div>' +
+                '    <label for="l-start" class="block text-xs font-medium text-slate-700 mb-1">Start date</label>' +
+                '    <input id="l-start" name="startDate" type="date" value="' +
+                esc(defaultStart) +
+                '" class="w-full px-3 py-2.5 min-h-[44px] text-sm border border-slate-300 rounded-xl tabular-nums focus:outline-none focus:ring-2 focus:ring-brand-600" />' +
+                '    <p id="err-l-start" class="hidden mt-1 text-xs text-red-600"></p>' +
+                '  </div>' +
+                '  <div>' +
+                '    <label for="l-end" class="block text-xs font-medium text-slate-700 mb-1">End date</label>' +
+                '    <input id="l-end" name="endDate" type="date" value="' +
+                esc(defaultEnd) +
+                '" class="w-full px-3 py-2.5 min-h-[44px] text-sm border border-slate-300 rounded-xl tabular-nums focus:outline-none focus:ring-2 focus:ring-brand-600" />' +
+                '    <p id="err-l-end" class="hidden mt-1 text-xs text-red-600"></p>' +
+                '  </div>' +
+                '</div>' +
+                '<div>' +
+                '  <label for="l-rent" class="block text-xs font-medium text-slate-700 mb-1">Lease monthly rent ($)</label>' +
+                '  <input id="l-rent" name="rentAmount" type="number" step="0.01" min="1" value="' +
+                esc(lease.rentAmount || unit.rentAmount) +
+                '" class="w-full px-3 py-2.5 min-h-[44px] text-sm border border-slate-300 rounded-xl tabular-nums focus:outline-none focus:ring-2 focus:ring-brand-600" />' +
+                '  <p id="err-l-rent" class="hidden mt-1 text-xs text-red-600"></p>' +
+                '</div>' +
+                '<div class="pt-2 flex items-center justify-end gap-2">' +
+                '  <button type="button" data-action="close-modal" class="px-4 py-2.5 min-h-[44px] text-sm font-medium text-slate-700 hover:bg-slate-100 rounded-xl">Cancel</button>' +
+                '  <button type="submit" class="px-5 py-2.5 min-h-[44px] bg-brand-700 hover:bg-brand-800 text-white text-sm font-semibold rounded-xl">Save lease</button>' +
+                '</div>' +
+                '</form>'
+            );
+          }
+
+          if (activeModal.type === 'expense') {
+            const props = getUniquePropertyNames();
+            const todayISO = toISODate(new Date());
+            const previewUrl = activeModal.payload && activeModal.payload.receiptImageDataUrl;
+            return modalShell(
+              'Add expense',
+              '<form id="expense-form" novalidate class="space-y-4">' +
+                '<div class="grid grid-cols-2 gap-3">' +
+                '  <div>' +
+                '    <label for="ex-amount" class="block text-xs font-medium text-slate-700 mb-1">Amount ($)</label>' +
+                '    <input id="ex-amount" name="amount" type="number" step="0.01" min="0.01" placeholder="250.00" class="w-full px-3 py-2.5 min-h-[44px] text-sm border border-slate-300 rounded-xl tabular-nums focus:outline-none focus:ring-2 focus:ring-brand-600" />' +
+                '    <p id="err-ex-amount" class="hidden mt-1 text-xs text-red-600"></p>' +
+                '  </div>' +
+                '  <div>' +
+                '    <label for="ex-date" class="block text-xs font-medium text-slate-700 mb-1">Date</label>' +
+                '    <input id="ex-date" name="date" type="date" value="' +
+                esc(todayISO) +
+                '" class="w-full px-3 py-2.5 min-h-[44px] text-sm border border-slate-300 rounded-xl tabular-nums focus:outline-none focus:ring-2 focus:ring-brand-600" />' +
+                '    <p id="err-ex-date" class="hidden mt-1 text-xs text-red-600"></p>' +
+                '  </div>' +
+                '</div>' +
+                '<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">' +
+                '  <div>' +
+                '    <label for="ex-cat" class="block text-xs font-medium text-slate-700 mb-1">Category</label>' +
+                '    <select id="ex-cat" name="category" class="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600">' +
+                EXPENSE_CATEGORIES.map(function (c) {
+                  return '<option value="' + esc(c) + '">' + esc(c) + '</option>';
+                }).join('') +
+                '    </select>' +
+                '  </div>' +
+                '  <div>' +
+                '    <label for="ex-prop" class="block text-xs font-medium text-slate-700 mb-1">Property</label>' +
+                '    <select id="ex-prop" name="propertyName" class="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600">' +
+                (props.length === 0
+                  ? '<option value="">Add a property first</option>'
+                  : props
+                      .map(function (p) {
+                        return '<option value="' + esc(p) + '">' + esc(p) + '</option>';
+                      })
+                      .join('')) +
+                '    </select>' +
+                '    <p id="err-ex-prop" class="hidden mt-1 text-xs text-red-600"></p>' +
+                '  </div>' +
+                '</div>' +
+                '<div>' +
+                '  <label for="ex-note" class="block text-xs font-medium text-slate-700 mb-1">Description / note (optional)</label>' +
+                '  <input id="ex-note" name="note" type="text" placeholder="e.g. Replaced bathroom exhaust fan" class="w-full px-3 py-2.5 min-h-[44px] text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600" />' +
+                '</div>' +
+                '<div>' +
+                '  <label for="ex-receipt-input" class="block text-xs font-medium text-slate-700 mb-1">Receipt photo upload (optional)</label>' +
+                '  <input id="ex-receipt-input" type="file" accept="image/*" class="block w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-slate-100 file:text-slate-700 hover:file:bg-slate-200" />' +
+                '  <div id="ex-receipt-preview-box" class="' +
+                (previewUrl ? 'mt-2 flex items-center gap-3' : 'hidden mt-2') +
+                '">' +
+                '    <img id="ex-receipt-preview-img" src="' +
+                esc(previewUrl || '') +
+                '" alt="Receipt preview" class="w-16 h-16 rounded-xl object-cover border border-slate-200" />' +
+                '    <button type="button" id="ex-receipt-clear" class="text-xs font-medium text-red-600 hover:underline">Remove photo</button>' +
+                '  </div>' +
+                '</div>' +
+                '<div class="pt-2 flex items-center justify-end gap-2">' +
+                '  <button type="button" data-action="close-modal" class="px-4 py-2.5 min-h-[44px] text-sm font-medium text-slate-700 hover:bg-slate-100 rounded-xl">Cancel</button>' +
+                '  <button type="submit" class="px-5 py-2.5 min-h-[44px] bg-brand-700 hover:bg-brand-800 text-white text-sm font-semibold rounded-xl">Save expense</button>' +
+                '</div>' +
+                '</form>'
+            );
+          }
+
+          if (activeModal.type === 'receipt-photo') {
+            const exp = state.expenses.find((e) => e.id === activeModal.payload);
+            if (!exp || !exp.receiptImageDataUrl) return '';
+            return modalShell(
+              'Receipt Photo · ' + exp.category,
+              '<div class="space-y-4">' +
+                '  <div class="rounded-xl overflow-hidden border border-slate-200 bg-slate-50 max-h-[60vh] flex items-center justify-center">' +
+                '    <img src="' +
+                esc(exp.receiptImageDataUrl) +
+                '" alt="Uploaded expense receipt" class="max-h-[58vh] w-auto object-contain" />' +
+                '  </div>' +
+                '  <div class="flex items-center justify-between text-xs text-slate-600">' +
+                '    <span>' +
+                esc(exp.propertyName) +
+                ' · ' +
+                fmtDate(exp.date) +
+                '</span>' +
+                '    <span class="font-bold text-slate-900 tabular-nums">' +
+                fmtCurrencyExact(exp.amount) +
+                '</span>' +
+                '  </div>' +
+                '</div>'
+            );
+          }
+
+          if (activeModal.type === 'pay-sheet') {
+            const p = activeModal.payload;
+            const unit = state.units.find((u) => u.id === p.unitId);
+            if (!unit) return '';
+            const tenant = getUnitTenant(unit.id);
+
+            return modalShell(
+              'Pay rent · ' + unit.unitLabel,
+              '<form id="pay-rent-form" novalidate class="space-y-4">' +
+                '  <div class="p-3.5 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between">' +
+                '    <div>' +
+                '      <p class="text-xs text-slate-500">' +
+                esc(unit.propertyName) +
+                '</p>' +
+                '      <p class="text-sm font-semibold text-slate-900">' +
+                (tenant ? esc(tenant.name) : 'Resident') +
+                '</p>' +
+                '    </div>' +
+                '    <span class="text-lg font-bold text-slate-900 tabular-nums">' +
+                fmtCurrencyExact(unit.rentAmount) +
+                '</span>' +
+                '  </div>' +
+                (p.errorMessage
+                  ? '<div role="alert" class="p-3.5 bg-red-50 border border-red-200 rounded-xl text-xs sm:text-sm text-red-800">' +
+                    '  <p class="font-semibold">Payment failed</p>' +
+                    '  <p class="mt-0.5">' +
+                    esc(p.errorMessage) +
+                    '</p>' +
+                    '</div>'
+                  : '') +
+                '  <div>' +
+                '    <label for="pay-name" class="block text-xs font-medium text-slate-700 mb-1">Name on card</label>' +
+                '    <input id="pay-name" name="cardName" type="text" value="' +
+                esc(p.cardName !== undefined ? p.cardName : tenant ? tenant.name : 'Maya Lin') +
+                '" class="w-full px-3 py-2.5 min-h-[44px] text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600" />' +
+                '    <p id="err-pay-name" class="hidden mt-1 text-xs text-red-600"></p>' +
+                '  </div>' +
+                '  <div>' +
+                '    <label for="pay-card" class="block text-xs font-medium text-slate-700 mb-1">Card number (simulated)</label>' +
+                '    <input id="pay-card" name="cardNumber" type="text" inputmode="numeric" maxlength="19" value="' +
+                esc(p.cardNumber || '4242 4242 4242 4242') +
+                '" class="w-full px-3 py-2.5 min-h-[44px] text-sm font-mono border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600" />' +
+                '    <p id="err-pay-card" class="hidden mt-1 text-xs text-red-600"></p>' +
+                '  </div>' +
+                '  <div class="grid grid-cols-2 gap-3">' +
+                '    <div>' +
+                '      <label for="pay-exp" class="block text-xs font-medium text-slate-700 mb-1">Expiry (MM/YY)</label>' +
+                '      <input id="pay-exp" name="cardExp" type="text" maxlength="5" value="' +
+                esc(p.cardExp || '08/29') +
+                '" placeholder="MM/YY" class="w-full px-3 py-2.5 min-h-[44px] text-sm font-mono border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600" />' +
+                '      <p id="err-pay-exp" class="hidden mt-1 text-xs text-red-600"></p>' +
+                '    </div>' +
+                '    <div>' +
+                '      <label for="pay-cvc" class="block text-xs font-medium text-slate-700 mb-1">CVC</label>' +
+                '      <input id="pay-cvc" name="cardCvc" type="text" inputmode="numeric" maxlength="4" value="' +
+                esc(p.cardCvc || '424') +
+                '" placeholder="123" class="w-full px-3 py-2.5 min-h-[44px] text-sm font-mono border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600" />' +
+                '      <p id="err-pay-cvc" class="hidden mt-1 text-xs text-red-600"></p>' +
+                '    </div>' +
+                '  </div>' +
+                '  <div class="pt-1">' +
+                '    <p class="text-xs font-medium text-slate-700 mb-2">Simulated card outcome</p>' +
+                '    <div class="grid grid-cols-2 gap-2">' +
+                '      <label class="flex items-center gap-2 p-2.5 border rounded-xl cursor-pointer text-xs font-medium ' +
+                (p.outcome !== 'fail'
+                  ? 'border-brand-600 bg-brand-50 text-brand-900'
+                  : 'border-slate-200 text-slate-600') +
+                '">' +
+                '        <input type="radio" name="outcome" value="success" ' +
+                (p.outcome !== 'fail' ? 'checked' : '') +
+                ' class="accent-brand-700" />' +
+                '        <span>Approve payment</span>' +
+                '      </label>' +
+                '      <label class="flex items-center gap-2 p-2.5 border rounded-xl cursor-pointer text-xs font-medium ' +
+                (p.outcome === 'fail'
+                  ? 'border-red-500 bg-red-50 text-red-900'
+                  : 'border-slate-200 text-slate-600') +
+                '">' +
+                '        <input type="radio" name="outcome" value="fail" ' +
+                (p.outcome === 'fail' ? 'checked' : '') +
+                ' class="accent-red-600" />' +
+                '        <span>Decline (flags Late)</span>' +
+                '      </label>' +
+                '    </div>' +
+                '  </div>' +
+                '  <div class="pt-2 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">' +
+                '    <button type="button" data-action="close-modal" class="w-full sm:w-auto px-4 py-2.5 min-h-[44px] text-sm font-medium text-slate-700 hover:bg-slate-100 rounded-xl">Cancel</button>' +
+                '    <button type="submit" class="w-full sm:w-auto px-6 py-3 min-h-[48px] bg-brand-700 hover:bg-brand-800 text-white text-sm font-semibold rounded-xl transition-colors">' +
+                '      Submit payment · ' +
+                fmtCurrencyExact(unit.rentAmount) +
+                '    </button>' +
+                '  </div>' +
+                '</form>'
+            );
+          }
+
+          if (activeModal.type === 'receipt') {
+            const payment = state.payments.find((p) => p.id === activeModal.payload);
+            if (!payment) return '';
+            const unit = state.units.find((u) => u.id === payment.unitId);
+
+            return modalShell(
+              'Rent Payment Receipt',
+              '<div class="space-y-4">' +
+                '  <div id="printable-receipt-area" class="p-5 border border-slate-200 rounded-xl bg-white space-y-4">' +
+                '    <div class="flex items-start justify-between border-b border-slate-100 pb-4">' +
+                '      <div>' +
+                '        <p class="text-base font-bold text-slate-900">LandlordLite</p>' +
+                '        <p class="text-xs text-slate-500">Official Rent Payment Receipt</p>' +
+                '      </div>' +
+                '      <div class="text-right">' +
+                '        <p class="text-xs font-mono font-semibold text-slate-900">' +
+                esc(payment.receiptNumber) +
+                '</p>' +
+                '        <p class="text-xs text-emerald-700 font-semibold mt-0.5">PAID</p>' +
+                '      </div>' +
+                '    </div>' +
+                '    <div class="grid grid-cols-2 gap-3 text-xs">' +
+                '      <div>' +
+                '        <p class="text-slate-500">Paid by</p>' +
+                '        <p class="font-semibold text-slate-900 mt-0.5">' +
+                esc(payment.tenantName) +
+                '</p>' +
+                '      </div>' +
+                '      <div>' +
+                '        <p class="text-slate-500">Payment date</p>' +
+                '        <p class="font-semibold text-slate-900 mt-0.5 tabular-nums">' +
+                fmtDate(payment.date) +
+                '</p>' +
+                '      </div>' +
+                '      <div>' +
+                '        <p class="text-slate-500">Property & unit</p>' +
+                '        <p class="font-semibold text-slate-900 mt-0.5">' +
+                esc(unit ? unit.propertyName + ' · ' + unit.unitLabel : 'Rental Unit') +
+                '</p>' +
+                '      </div>' +
+                '      <div>' +
+                '        <p class="text-slate-500">Payment method</p>' +
+                '        <p class="font-semibold text-slate-900 mt-0.5">' +
+                esc(payment.method) +
+                '</p>' +
+                '      </div>' +
+                '    </div>' +
+                (unit
+                  ? '<p class="text-xs text-slate-500">Service address: ' + esc(unit.address) + '</p>'
+                  : '') +
+                '    <div class="pt-4 border-t border-slate-100 flex items-center justify-between">' +
+                '      <span class="text-sm font-medium text-slate-600">Total paid</span>' +
+                '      <span class="text-xl font-bold text-slate-900 tabular-nums">' +
+                fmtCurrencyExact(payment.amount) +
+                '</span>' +
+                '    </div>' +
+                '  </div>' +
+                '  <div class="flex flex-col sm:flex-row justify-end gap-2 no-print">' +
+                '    <button type="button" data-action="download-receipt-html" data-id="' +
+                esc(payment.id) +
+                '" class="px-4 py-2.5 min-h-[44px] text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-xl">Download receipt</button>' +
+                '    <button type="button" data-action="print-receipt" class="px-5 py-2.5 min-h-[44px] text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-xl">Print / Save PDF</button>' +
+                '  </div>' +
+                '</div>'
+            );
+          }
+
+          if (activeModal.type === 'reset-confirm') {
+            return modalShell(
+              'Reset demo data?',
+              '<div class="space-y-4">' +
+                '  <p class="text-sm text-slate-600">This will clear all units, invites, leases, expenses, and payment records you modified and restore the fresh LandlordLite sample data.</p>' +
+                '  <div class="flex justify-end gap-2">' +
+                '    <button type="button" data-action="close-modal" class="px-4 py-2.5 min-h-[44px] text-sm font-medium text-slate-700 hover:bg-slate-100 rounded-xl">Cancel</button>' +
+                '    <button type="button" data-action="confirm-reset-demo" class="px-5 py-2.5 min-h-[44px] bg-red-600 hover:bg-red-700 text-white text-sm font-semibold rounded-xl">Reset demo data</button>' +
+                '  </div>' +
+                '</div>'
+            );
+          }
+
+          return '';
+        }
+
+        function modalShell(title, bodyHTML) {
+          return (
+            '<div class="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-slate-950/50 backdrop-blur-sm p-0 sm:p-4" data-action="backdrop-close">' +
+            '  <div class="animate-sheet bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl shadow-xl border border-slate-200 max-h-[92vh] flex flex-col overflow-hidden" onclick="event.stopPropagation()">' +
+            '    <div class="sm:hidden w-10 h-1.5 bg-slate-300 rounded-full mx-auto mt-3 no-print"></div>' +
+            '    <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3 no-print">' +
+            '      <h2 class="text-base font-bold text-slate-900 truncate">' +
+            esc(title) +
+            '</h2>' +
+            '      <button type="button" data-action="close-modal" aria-label="Close modal" class="min-w-[36px] min-h-[36px] flex items-center justify-center text-slate-400 hover:text-slate-700 rounded-lg">' +
+            '        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>' +
+            '      </button>' +
+            '    </div>' +
+            '    <div class="p-5 overflow-y-auto">' +
+            bodyHTML +
+            '    </div>' +
+            '  </div>' +
+            '</div>'
+          );
+        }
+
+        // ----------------- MAIN RENDER -----------------
+
+        function render() {
+          const appEl = document.getElementById('app');
+          let mainHTML = '';
+
+          if (state.viewMode === 'landlord') {
+            switch (state.activeLandlordTab) {
+              case 'properties':
+                mainHTML = renderLandlordProperties();
+                break;
+              case 'tenants':
+                mainHTML = renderLandlordTenants();
+                break;
+              case 'expenses':
+                mainHTML = renderLandlordExpenses();
+                break;
+              case 'reports':
+                mainHTML = renderLandlordReports();
+                break;
+              case 'dashboard':
+              default:
+                mainHTML = renderLandlordDashboard();
+            }
+          } else {
+            switch (state.activeTenantTab) {
+              case 'payments':
+                mainHTML = renderTenantPayments();
+                break;
+              case 'lease':
+                mainHTML = renderTenantLease();
+                break;
+              case 'home':
+              default:
+                mainHTML = renderTenantHome();
+            }
+          }
+
+          appEl.innerHTML =
+            renderHeader() +
+            '<div class="flex-1 flex">' +
+            renderSidebar() +
+            '  <main class="flex-1 min-w-0 px-4 sm:px-6 lg:px-8 py-5 sm:py-7 pb-20 md:pb-8">' +
+            '    <div class="max-w-5xl mx-auto">' +
+            mainHTML +
+            '    </div>' +
+            '  </main>' +
+            '</div>' +
+            renderBottomNav() +
+            renderModal() +
+            '<div id="toast-container"></div>';
+
+          renderToastOnly();
+          bindDynamicListeners();
+        }
+
+        // ----------------- FORM VALIDATION HELPERS -----------------
+
+        function setFieldError(id, msg) {
+          const el = document.getElementById(id);
+          if (!el) return;
+          if (msg) {
+            el.textContent = msg;
+            el.classList.remove('hidden');
+          } else {
+            el.textContent = '';
+            el.classList.add('hidden');
+          }
+        }
+
+        function isValidEmailOrPhone(val) {
+          const trimmed = val.trim();
+          const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
+          const digits = trimmed.replace(/\D/g, '');
+          const phoneOk = digits.length >= 7 && digits.length <= 15;
+          return emailOk || phoneOk;
+        }
+
+        function bindDynamicListeners() {
+          // Invite tenant form
+          const inviteForm = document.getElementById('invite-tenant-form');
+          if (inviteForm) {
+            inviteForm.addEventListener('submit', function (e) {
+              e.preventDefault();
+              const name = inviteForm.name.value.trim();
+              const contact = inviteForm.contact.value.trim();
+              const unitId = inviteForm.unitId.value;
+              let valid = true;
+
+              if (!name) {
+                setFieldError('err-invite-name', 'Please enter the tenant full name.');
+                valid = false;
+              } else {
+                setFieldError('err-invite-name', '');
+              }
+
+              if (!contact || !isValidEmailOrPhone(contact)) {
+                setFieldError(
+                  'err-invite-contact',
+                  'Enter a valid email address or 7+ digit phone number.'
+                );
+                valid = false;
+              } else {
+                setFieldError('err-invite-contact', '');
+              }
+
+              if (!unitId) {
+                setFieldError('err-invite-unit', 'Select a unit to link this invite.');
+                valid = false;
+              } else {
+                setFieldError('err-invite-unit', '');
+              }
+
+              if (!valid) return;
+
+              state.tenants.unshift({
+                id: uid('t'),
+                unitId: unitId,
+                name: name,
+                contact: contact,
+                status: 'pending',
+                invitedAt: toISODate(new Date()),
+              });
+              saveState();
+              showToast('Pending invite created for ' + name);
+              render();
+            });
+          }
+
+          // Expense filters
+          const expSearch = document.getElementById('exp-filter-search');
+          if (expSearch) {
+            expSearch.addEventListener('input', function (e) {
+              state.expenseFilters.search = e.target.value;
+              saveState();
+              render();
+              const ref = document.getElementById('exp-filter-search');
+              if (ref) {
+                ref.focus();
+                ref.setSelectionRange(ref.value.length, ref.value.length);
+              }
+            });
+          }
+          const expProp = document.getElementById('exp-filter-property');
+          if (expProp) {
+            expProp.addEventListener('change', function (e) {
+              state.expenseFilters.property = e.target.value;
+              saveState();
+              render();
+            });
+          }
+          const expCat = document.getElementById('exp-filter-category');
+          if (expCat) {
+            expCat.addEventListener('change', function (e) {
+              state.expenseFilters.category = e.target.value;
+              saveState();
+              render();
+            });
+          }
+
+          // Report filters
+          const repYear = document.getElementById('report-year');
+          if (repYear) {
+            repYear.addEventListener('change', function (e) {
+              state.reportFilters.year = e.target.value;
+              saveState();
+              render();
+            });
+          }
+          const repProp = document.getElementById('report-property');
+          if (repProp) {
+            repProp.addEventListener('change', function (e) {
+              state.reportFilters.property = e.target.value;
+              saveState();
+              render();
+            });
+          }
+
+          // Tenant unit switcher
+          const tenantSwitcher = document.getElementById('tenant-unit-switcher');
+          if (tenantSwitcher) {
+            tenantSwitcher.addEventListener('change', function (e) {
+              state.selectedTenantUnitId = e.target.value;
+              saveState();
+              render();
+            });
+          }
+
+          // Unit form
+          const unitForm = document.getElementById('unit-form');
+          if (unitForm) {
+            unitForm.addEventListener('submit', function (e) {
+              e.preventDefault();
+              const id = unitForm.id.value;
+              const propertyName = unitForm.propertyName.value.trim();
+              const unitLabel = unitForm.unitLabel.value.trim();
+              const address = unitForm.address.value.trim();
+              const rentAmount = Number(unitForm.rentAmount.value);
+              const dueDay = Number(unitForm.dueDay.value);
+              let valid = true;
+
+              if (!propertyName) {
+                setFieldError('err-u-prop', 'Property name is required.');
+                valid = false;
+              } else setFieldError('err-u-prop', '');
+
+              if (!unitLabel) {
+                setFieldError('err-u-label', 'Unit label is required.');
+                valid = false;
+              } else setFieldError('err-u-label', '');
+
+              if (!address) {
+                setFieldError('err-u-addr', 'Street address is required.');
+                valid = false;
+              } else setFieldError('err-u-addr', '');
+
+              if (!rentAmount || rentAmount <= 0) {
+                setFieldError('err-u-rent', 'Enter a rent amount greater than 0.');
+                valid = false;
+              } else setFieldError('err-u-rent', '');
+
+              if (!Number.isInteger(dueDay) || dueDay < 1 || dueDay > 28) {
+                setFieldError('err-u-due', 'Due day must be a whole number between 1 and 28.');
+                valid = false;
+              } else setFieldError('err-u-due', '');
+
+              if (!valid) return;
+
+              if (id) {
+                const target = state.units.find((u) => u.id === id);
+                if (target) {
+                  target.propertyName = propertyName;
+                  target.unitLabel = unitLabel;
+                  target.address = address;
+                  target.rentAmount = rentAmount;
+                  target.dueDay = dueDay;
+                }
+                showToast('Unit updated');
+              } else {
+                state.units.push({
+                  id: uid('u'),
+                  propertyName: propertyName,
+                  unitLabel: unitLabel,
+                  address: address,
+                  rentAmount: rentAmount,
+                  dueDay: dueDay,
+                  status: 'Due',
+                  archived: false,
+                  lastReminderAt: null,
+                  lease: null,
+                });
+                showToast('New unit added');
+              }
+
+              activeModal = null;
+              saveState();
+              render();
+            });
+          }
+
+          // Lease form
+          const leaseFileInput = document.getElementById('l-file-input');
+          if (leaseFileInput) {
+            leaseFileInput.addEventListener('change', function (e) {
+              const file = e.target.files && e.target.files[0];
+              if (file) {
+                const nameInput = document.getElementById('l-filename');
+                if (nameInput) nameInput.value = file.name;
+              }
+            });
+          }
+
+          const leaseForm = document.getElementById('lease-form');
+          if (leaseForm) {
+            leaseForm.addEventListener('submit', function (e) {
+              e.preventDefault();
+              const unitId = leaseForm.unitId.value;
+              const fileName = leaseForm.fileName.value.trim();
+              const startDate = leaseForm.startDate.value;
+              const endDate = leaseForm.endDate.value;
+              const rentAmount = Number(leaseForm.rentAmount.value);
+              let valid = true;
+
+              if (!fileName) {
+                setFieldError('err-l-filename', 'Attach or enter a lease file name.');
+                valid = false;
+              } else setFieldError('err-l-filename', '');
+
+              if (!startDate) {
+                setFieldError('err-l-start', 'Start date is required.');
+                valid = false;
+              } else setFieldError('err-l-start', '');
+
+              if (!endDate) {
+                setFieldError('err-l-end', 'End date is required.');
+                valid = false;
+              } else if (startDate && endDate <= startDate) {
+                setFieldError('err-l-end', 'End date must be after start date.');
+                valid = false;
+              } else setFieldError('err-l-end', '');
+
+              if (!rentAmount || rentAmount <= 0) {
+                setFieldError('err-l-rent', 'Enter a valid monthly rent.');
+                valid = false;
+              } else setFieldError('err-l-rent', '');
+
+              if (!valid) return;
+
+              const unit = state.units.find((u) => u.id === unitId);
+              if (unit) {
+                unit.lease = {
+                  fileName: fileName,
+                  startDate: startDate,
+                  endDate: endDate,
+                  rentAmount: rentAmount,
+                };
+              }
+              activeModal = null;
+              saveState();
+              showToast('Lease details saved');
+              render();
+            });
+          }
+
+          // Expense form & receipt preview
+          const exReceiptInput = document.getElementById('ex-receipt-input');
+          if (exReceiptInput) {
+            exReceiptInput.addEventListener('change', function (e) {
+              const file = e.target.files && e.target.files[0];
+              if (!file) return;
+              if (file.size > 2 * 1024 * 1024) {
+                showToast('Please choose an image smaller than 2 MB.', 'error');
+                return;
+              }
+              const reader = new FileReader();
+              reader.onload = function (evt) {
+                const dataUrl = evt.target.result;
+                if (activeModal && activeModal.type === 'expense') {
+                  activeModal.payload = {
+                    receiptImageDataUrl: dataUrl,
+                    receiptFileName: file.name,
+                  };
+                }
+                const box = document.getElementById('ex-receipt-preview-box');
+                const img = document.getElementById('ex-receipt-preview-img');
+                if (box && img) {
+                  img.src = dataUrl;
+                  box.classList.remove('hidden');
+                  box.classList.add('flex', 'items-center', 'gap-3');
+                }
+              };
+              reader.readAsDataURL(file);
+            });
+          }
+
+          const exReceiptClear = document.getElementById('ex-receipt-clear');
+          if (exReceiptClear) {
+            exReceiptClear.addEventListener('click', function () {
+              if (activeModal && activeModal.type === 'expense') {
+                activeModal.payload = null;
+              }
+              const inp = document.getElementById('ex-receipt-input');
+              if (inp) inp.value = '';
+              const box = document.getElementById('ex-receipt-preview-box');
+              if (box) box.classList.add('hidden');
+            });
+          }
+
+          const expenseForm = document.getElementById('expense-form');
+          if (expenseForm) {
+            expenseForm.addEventListener('submit', function (e) {
+              e.preventDefault();
+              const amount = Number(expenseForm.amount.value);
+              const date = expenseForm.date.value;
+              const category = expenseForm.category.value;
+              const propertyName = expenseForm.propertyName.value;
+              const note = expenseForm.note.value.trim();
+              let valid = true;
+
+              if (!amount || amount <= 0) {
+                setFieldError('err-ex-amount', 'Enter an expense amount greater than 0.');
+                valid = false;
+              } else setFieldError('err-ex-amount', '');
+
+              if (!date) {
+                setFieldError('err-ex-date', 'Select an expense date.');
+                valid = false;
+              } else setFieldError('err-ex-date', '');
+
+              if (!propertyName) {
+                setFieldError('err-ex-prop', 'Select a property.');
+                valid = false;
+              } else setFieldError('err-ex-prop', '');
+
+              if (!valid) return;
+
+              const receipt = (activeModal && activeModal.payload) || {};
+              state.expenses.unshift({
+                id: uid('exp'),
+                propertyName: propertyName,
+                category: category,
+                amount: amount,
+                date: date,
+                note: note,
+                receiptImageDataUrl: receipt.receiptImageDataUrl || null,
+                receiptFileName: receipt.receiptFileName || null,
+              });
+              activeModal = null;
+              saveState();
+              showToast('Expense saved');
+              render();
+            });
+          }
+
+          // Pay rent simulated form
+          const payForm = document.getElementById('pay-rent-form');
+          if (payForm) {
+            const radios = payForm.querySelectorAll('input[name="outcome"]');
+            radios.forEach(function (r) {
+              r.addEventListener('change', function () {
+                if (activeModal && activeModal.type === 'pay-sheet') {
+                  activeModal.payload.outcome = r.value;
+                  activeModal.payload.cardName = payForm.cardName.value;
+                  activeModal.payload.cardNumber = payForm.cardNumber.value;
+                  activeModal.payload.cardExp = payForm.cardExp.value;
+                  activeModal.payload.cardCvc = payForm.cardCvc.value;
+                  render();
+                }
+              });
+            });
+
+            payForm.addEventListener('submit', function (e) {
+              e.preventDefault();
+              const cardName = payForm.cardName.value.trim();
+              const cardNumberRaw = payForm.cardNumber.value.replace(/\s+/g, '');
+              const cardExp = payForm.cardExp.value.trim();
+              const cardCvc = payForm.cardCvc.value.trim();
+              const outcome = payForm.outcome.value;
+              let valid = true;
+
+              if (!cardName) {
+                setFieldError('err-pay-name', 'Cardholder name is required.');
+                valid = false;
+              } else setFieldError('err-pay-name', '');
+
+              if (!/^\d{13,19}$/.test(cardNumberRaw)) {
+                setFieldError('err-pay-card', 'Enter a 13–19 digit simulated card number.');
+                valid = false;
+              } else setFieldError('err-pay-card', '');
+
+              if (!/^(0[1-9]|1[0-2])\/\d{2}$/.test(cardExp)) {
+                setFieldError('err-pay-exp', 'Use MM/YY format.');
+                valid = false;
+              } else setFieldError('err-pay-exp', '');
+
+              if (!/^\d{3,4}$/.test(cardCvc)) {
+                setFieldError('err-pay-cvc', 'Enter 3 or 4 digits.');
+                valid = false;
+              } else setFieldError('err-pay-cvc', '');
+
+              if (!valid) return;
+
+              const unitId = activeModal.payload.unitId;
+              const unit = state.units.find((u) => u.id === unitId);
+              if (!unit) return;
+              const tenant = getUnitTenant(unit.id);
+              const last4 = cardNumberRaw.slice(-4);
+              const now = new Date();
+
+              if (outcome === 'fail') {
+                unit.status = 'Late';
+                state.payments.unshift({
+                  id: uid('pay'),
+                  unitId: unit.id,
+                  tenantName: tenant ? tenant.name : cardName,
+                  amount: unit.rentAmount,
+                  date: toISODate(now),
+                  monthKey: monthOffsetKey(now, 0),
+                  method: 'Card •••• ' + last4,
+                  receiptNumber: 'FAILED-' + Date.now().toString().slice(-4),
+                  status: 'failed',
+                });
+                activeModal.payload.cardName = cardName;
+                activeModal.payload.cardNumber = payForm.cardNumber.value;
+                activeModal.payload.cardExp = cardExp;
+                activeModal.payload.cardCvc = cardCvc;
+                activeModal.payload.errorMessage =
+                  'Simulated card decline (insufficient funds). This unit is now flagged as Late for the landlord.';
+                saveState();
+                showToast('Payment failed — unit flagged Late', 'error');
+                render();
+                return;
+              }
+
+              // Success
+              unit.status = 'Paid';
+              const newPay = {
+                id: uid('pay'),
+                unitId: unit.id,
+                tenantName: tenant ? tenant.name : cardName,
+                amount: unit.rentAmount,
+                date: toISODate(now),
+                monthKey: monthOffsetKey(now, 0),
+                method: 'Card •••• ' + last4,
+                receiptNumber:
+                  'LL-' + now.getFullYear() + '-' + String(Math.floor(1000 + Math.random() * 9000)),
+                status: 'succeeded',
+              };
+              state.payments.unshift(newPay);
+              activeModal = { type: 'receipt', payload: newPay.id };
+              saveState();
+              showToast('Rent paid! Receipt generated.');
+              render();
+            });
+          }
+        }
+
+        // ----------------- ACTIONS & DOWNLOADS -----------------
+
+        function csvCell(val) {
+          const str = String(val === null || val === undefined ? '' : val);
+          return '"' + str.replace(/"/g, '""') + '"';
+        }
+
+        function downloadReportCSV() {
+          const r = getReportData();
+          const unitMap = {};
+          state.units.forEach((u) => (unitMap[u.id] = u));
+
+          const rows = [
+            ['Type', 'Date', 'Property', 'Unit / Category', 'Party / Note', 'Amount (USD)'],
+          ];
+
+          r.matchingPayments.forEach(function (p) {
+            const u = unitMap[p.unitId];
+            rows.push([
+              'Income',
+              p.date,
+              u ? u.propertyName : 'Unknown',
+              u ? u.unitLabel : 'Unit',
+              p.tenantName + ' (' + p.receiptNumber + ')',
+              Number(p.amount).toFixed(2),
+            ]);
+          });
+
+          r.matchingExpenses.forEach(function (e) {
+            rows.push([
+              'Expense',
+              e.date,
+              e.propertyName,
+              e.category,
+              e.note || '',
+              (-Number(e.amount)).toFixed(2),
+            ]);
+          });
+
+          rows.push([]);
+          rows.push(['Summary', '', '', 'Total Income', '', r.totalIncome.toFixed(2)]);
+          rows.push(['Summary', '', '', 'Total Expenses', '', (-r.totalExpenses).toFixed(2)]);
+          rows.push(['Summary', '', '', 'Net Operating Income', '', r.netIncome.toFixed(2)]);
+
+          const csvContent = rows.map((row) => row.map(csvCell).join(',')).join('\r\n');
+          const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          const yearSuffix = state.reportFilters.year === 'all' ? 'all-years' : state.reportFilters.year;
+          a.href = url;
+          a.download = 'LandlordLite-Report-' + yearSuffix + '.csv';
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          URL.revokeObjectURL(url);
+          showToast('CSV report downloaded');
+        }
+
+        function downloadReceiptHTML(paymentId) {
+          const payment = state.payments.find((p) => p.id === paymentId);
+          if (!payment) return;
+          const unit = state.units.find((u) => u.id === payment.unitId);
+          const html =
+            '<!doctype html><html><head><meta charset="utf-8"><title>Receipt ' +
+            esc(payment.receiptNumber) +
+            '</title><style>body{font-family:system-ui,sans-serif;max-width:560px;margin:40px auto;padding:24px;color:#0f172a;border:1px solid #e2e8f0;border-radius:12px}h1{margin:0;font-size:20px}table{width:100%;border-collapse:collapse;margin-top:20px}td{padding:8px 0;border-bottom:1px solid #f1f5f9;font-size:14px}.right{text-align:right;font-weight:600}.total td{border-bottom:none;font-size:18px;font-weight:700;padding-top:16px}</style></head><body>' +
+            '<h1>LandlordLite — Rent Receipt</h1><p style="color:#64748b;font-size:13px">Receipt #' +
+            esc(payment.receiptNumber) +
+            ' · PAID</p>' +
+            '<table><tr><td>Paid by</td><td class="right">' +
+            esc(payment.tenantName) +
+            '</td></tr><tr><td>Property & Unit</td><td class="right">' +
+            esc(unit ? unit.propertyName + ' · ' + unit.unitLabel : '') +
+            '</td></tr><tr><td>Address</td><td class="right">' +
+            esc(unit ? unit.address : '') +
+            '</td></tr><tr><td>Date paid</td><td class="right">' +
+            esc(fmtDate(payment.date)) +
+            '</td></tr><tr><td>Method</td><td class="right">' +
+            esc(payment.method) +
+            '</td></tr><tr class="total"><td>Total Paid</td><td class="right">' +
+            esc(fmtCurrencyExact(payment.amount)) +
+            '</td></tr></table></body></html>';
+
+          const blob = new Blob([html], { type: 'text/html;charset=utf-8;' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = 'Receipt-' + payment.receiptNumber + '.html';
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          URL.revokeObjectURL(url);
+          showToast('Receipt downloaded');
+        }
+
+        // Global delegated click handler
+        document.addEventListener('click', function (e) {
+          const btn = e.target.closest('[data-action]');
+          if (!btn) return;
+          const action = btn.getAttribute('data-action');
+          const id = btn.getAttribute('data-id');
+
+          switch (action) {
+            case 'set-view-mode': {
+              const mode = btn.getAttribute('data-mode');
+              if (mode === 'landlord' || mode === 'tenant') {
+                state.viewMode = mode;
+                saveState();
+                render();
+              }
+              break;
+            }
+            case 'switch-to-landlord': {
+              state.viewMode = 'landlord';
+              state.activeLandlordTab = 'properties';
+              saveState();
+              render();
+              break;
+            }
+            case 'set-tab': {
+              const tab = btn.getAttribute('data-tab');
+              if (state.viewMode === 'landlord') {
+                state.activeLandlordTab = tab;
+                state.selectedUnitDetailId = null;
+              } else {
+                state.activeTenantTab = tab;
+              }
+              saveState();
+              render();
+              break;
+            }
+            case 'open-unit-detail': {
+              state.activeLandlordTab = 'properties';
+              state.selectedUnitDetailId = id;
+              saveState();
+              render();
+              break;
+            }
+            case 'close-unit-detail': {
+              state.selectedUnitDetailId = null;
+              saveState();
+              render();
+              break;
+            }
+            case 'open-unit-modal': {
+              const unit = id ? state.units.find((u) => u.id === id) : {};
+              activeModal = { type: 'unit', payload: unit || {} };
+              render();
+              break;
+            }
+            case 'toggle-archive-unit': {
+              const unit = state.units.find((u) => u.id === id);
+              if (unit) {
+                unit.archived = !unit.archived;
+                saveState();
+                showToast(unit.archived ? 'Unit archived' : 'Unit restored');
+                render();
+              }
+              break;
+            }
+            case 'toggle-show-archived': {
+              state.showArchivedUnits = !state.showArchivedUnits;
+              saveState();
+              render();
+              break;
+            }
+            case 'open-lease-modal': {
+              activeModal = { type: 'lease', payload: id };
+              render();
+              break;
+            }
+            case 'mark-unit-paid': {
+              const unit = state.units.find((u) => u.id === id);
+              if (unit) {
+                const now = new Date();
+                const tenant = getUnitTenant(unit.id);
+                unit.status = 'Paid';
+                state.payments.unshift({
+                  id: uid('pay'),
+                  unitId: unit.id,
+                  tenantName: tenant ? tenant.name : 'Resident',
+                  amount: unit.rentAmount,
+                  date: toISODate(now),
+                  monthKey: monthOffsetKey(now, 0),
+                  method: 'Manual entry',
+                  receiptNumber:
+                    'LL-' + now.getFullYear() + '-' + String(Math.floor(1000 + Math.random() * 9000)),
+                  status: 'succeeded',
+                });
+                saveState();
+                showToast(unit.unitLabel + ' marked Paid');
+                render();
+              }
+              break;
+            }
+            case 'mark-unit-due': {
+              const unit = state.units.find((u) => u.id === id);
+              if (unit) {
+                unit.status = 'Due';
+                saveState();
+                showToast(unit.unitLabel + ' set to Due');
+                render();
+              }
+              break;
+            }
+            case 'send-reminder': {
+              const unit = state.units.find((u) => u.id === id);
+              if (unit) {
+                const tenant = getUnitTenant(unit.id);
+                const targetName = tenant ? tenant.name : unit.unitLabel;
+                unit.lastReminderAt = new Date().toLocaleTimeString('en-US', {
+                  hour: 'numeric',
+                  minute: '2-digit',
+                });
+                saveState();
+                showToast('Rent reminder sent to ' + targetName);
+                render();
+              }
+              break;
+            }
+            case 'set-tenant-filter': {
+              state.tenantFilter = btn.getAttribute('data-filter') || 'all';
+              saveState();
+              render();
+              break;
+            }
+            case 'reset-tenant-filter': {
+              state.tenantFilter = 'all';
+              saveState();
+              render();
+              break;
+            }
+            case 'activate-tenant': {
+              const t = state.tenants.find((item) => item.id === id);
+              if (t) {
+                t.status = 'active';
+                saveState();
+                showToast(t.name + ' is now an active tenant');
+                render();
+              }
+              break;
+            }
+            case 'remove-tenant': {
+              state.tenants = state.tenants.filter((item) => item.id !== id);
+              saveState();
+              showToast('Tenant removed');
+              render();
+              break;
+            }
+            case 'open-expense-modal': {
+              activeModal = { type: 'expense', payload: null };
+              render();
+              break;
+            }
+            case 'clear-expense-filters': {
+              state.expenseFilters = { property: 'all', category: 'all', search: '' };
+              saveState();
+              render();
+              break;
+            }
+            case 'delete-expense': {
+              state.expenses = state.expenses.filter((item) => item.id !== id);
+              saveState();
+              showToast('Expense deleted');
+              render();
+              break;
+            }
+            case 'view-receipt-photo': {
+              activeModal = { type: 'receipt-photo', payload: id };
+              render();
+              break;
+            }
+            case 'reset-report-filters': {
+              state.reportFilters = {
+                year: 'all',
+                property: 'all',
+              };
+              saveState();
+              render();
+              break;
+            }
+            case 'download-csv': {
+              downloadReportCSV();
+              break;
+            }
+            case 'open-pay-sheet': {
+              activeModal = {
+                type: 'pay-sheet',
+                payload: { unitId: id, outcome: 'success', errorMessage: null },
+              };
+              render();
+              break;
+            }
+            case 'open-pay-sheet-current': {
+              const unit = getActiveTenantUnit();
+              if (unit) {
+                activeModal = {
+                  type: 'pay-sheet',
+                  payload: { unitId: unit.id, outcome: 'success', errorMessage: null },
+                };
+                render();
+              }
+              break;
+            }
+            case 'open-receipt': {
+              activeModal = { type: 'receipt', payload: id };
+              render();
+              break;
+            }
+            case 'download-receipt-html': {
+              downloadReceiptHTML(id);
+              break;
+            }
+            case 'print-receipt': {
+              window.print();
+              break;
+            }
+            case 'open-reset-confirm': {
+              activeModal = { type: 'reset-confirm', payload: null };
+              render();
+              break;
+            }
+            case 'confirm-reset-demo': {
+              state = createSeedData();
+              activeModal = null;
+              saveState();
+              showToast('Demo data reset to fresh sample portfolio');
+              render();
+              break;
+            }
+            case 'close-modal':
+            case 'backdrop-close': {
+              activeModal = null;
+              render();
+              break;
+            }
+          }
+        });
+
+        document.addEventListener('keydown', function (e) {
+          if (e.key === 'Escape' && activeModal) {
+            activeModal = null;
+            render();
+          }
+        });
+
+        // Initial render
+        render();
+      })();
+    </script>
+  </body>
+</html>
